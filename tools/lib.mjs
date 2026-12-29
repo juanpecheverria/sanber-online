@@ -20,6 +20,13 @@ export function findGodot() {
   return 'godot';
 }
 
+/** CLOUDFLARED_BIN, then the Windows installer folder (terminals opened before installing miss it), then PATH. */
+export function findCloudflared() {
+  if (process.env.CLOUDFLARED_BIN) return process.env.CLOUDFLARED_BIN;
+  const folders = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter(Boolean);
+  return folders.map((f) => path.join(f, 'cloudflared/cloudflared.exe')).find((f) => existsSync(f)) ?? 'cloudflared';
+}
+
 export function capture(cmd, args) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 20000 });
   return r.status === 0 ? r.stdout.trim() : null;
