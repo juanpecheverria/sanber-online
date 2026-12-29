@@ -20,7 +20,7 @@ func test_decodes_every_server_example() -> void:
 
 func test_encodes_like_every_client_example() -> void:
 	var examples := _examples("client.")
-	assert_eq(examples.size(), 2)
+	assert_eq(examples.size(), 11)
 	for file: String in examples:
 		var expected: Dictionary = JSON.parse_string(examples[file])
 		var raw := Protocol.encode(expected["t"], int(expected["seq"]), expected["d"])
@@ -30,6 +30,12 @@ func test_encodes_like_every_client_example() -> void:
 func test_rejects_invalid_messages() -> void:
 	for raw: String in ["{broken", "[]", "{}", '{"v":1,"t":"NOPE","seq":1,"d":{}}', '{"v":1,"t":"WELCOME","seq":1,"d":{}}', '{"v":2,"t":"HEARTBEAT","seq":1,"d":{"client_time":1,"server_time":1}}']:
 		assert_true(Protocol.decode(raw).is_empty(), raw)
+
+
+func test_optional_fields_can_be_missing_but_not_wrong() -> void:
+	var raw := '{"v":1,"t":"GAME_OVER","seq":1,"d":{"match_id":"a","reason":"left"%s}}'
+	assert_false(Protocol.decode(raw % "").is_empty())
+	assert_true(Protocol.decode(raw % ',"winner":"yo"').is_empty())
 
 
 func test_understands_errors_from_a_newer_server() -> void:

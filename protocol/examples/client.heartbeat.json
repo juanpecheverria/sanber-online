@@ -1,1 +1,1 @@
-{ "v": 1, "t": "HEARTBEAT", "seq": 2, "d": { "client_time": 1500 } }
+{"v":1,"t":"HEARTBEAT","seq":2,"d":{"client_time":1500}}

@@ -9,7 +9,7 @@ const built = await run('docker', ['build', '-t', IMAGE, '.'], { timeout: 300000
 if (check(built.code === 0, 'la imagen se arma', built.out)) {
   const refused = await run('docker', ['run', '--rm', IMAGE], { timeout: 20000 });
   check(refused.code === 1 && refused.out.includes('ALLOWED_ORIGINS'), 'sin ALLOWED_ORIGINS no arranca', refused.out);
-  const started = await run('docker', ['run', '-d', '--rm', '--name', NAME, '-p', '127.0.0.1::8080', '-e', 'ALLOWED_ORIGINS=https://bar.example', IMAGE]);
+  const started = await run('docker', ['run', '-d', '--rm', '--name', NAME, '-p', '127.0.0.1::8080', '-e', 'ALLOWED_ORIGINS=https://bar.example', '-e', 'TRUST_PROXY=0', IMAGE]);
   try {
     // Docker picks a free port, so an old container can never answer instead of this one.
     const base = `http://${(await run('docker', ['port', NAME, '8080'])).out.trim()}`;

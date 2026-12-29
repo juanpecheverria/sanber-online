@@ -1,55 +1,93 @@
 export const PROTOCOL_VERSION = 1;
 export const MAX_MESSAGE_BYTES = 4096;
 
-export type ErrorCode = 'BAD_MESSAGE' | 'UNSUPPORTED_VERSION' | 'UNAUTHORIZED' | 'SERVER_RESTARTING';
+type Check<T> = (value: unknown) => value is T;
+type Optional<T> = Check<T> & { optional: true };
+type Shape = Record<string, Check<unknown>>;
+type Valid<C> = C extends Check<infer T> ? T : never;
+type OptionalKeys<S> = { [K in keyof S]: S[K] extends { optional: true } ? K : never }[keyof S];
+/** The TypeScript type of a shape, so every message is written only once. */
+type Data<S> = { [K in Exclude<keyof S, OptionalKeys<S>>]: Valid<S[K]> } & { [K in OptionalKeys<S>]?: Valid<S[K]> };
+type Messages<M> = { [T in keyof M]: { v: number; t: T; seq: number; d: Data<M[T]> } }[keyof M];
 
-export type ClientMessage =
-  | { v: number; t: 'HELLO'; seq: number; d: { client: string } }
-  | { v: number; t: 'HEARTBEAT'; seq: number; d: { client_time: number } };
+const upTo = (max: number): Check<string> => (x): x is string => typeof x === 'string' && x.length <= max;
+const text = (max: number): Check<string> => (x): x is string => typeof x === 'string' && x.length > 0 && x.length <= max;
+const finite: Check<number> = (x): x is number => typeof x === 'number' && Number.isFinite(x);
+const counter: Check<number> = (x): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
+const integer: Check<number> = (x): x is number => Number.isSafeInteger(x);
+const bool: Check<boolean> = (x) => typeof x === 'boolean';
+const record: Check<Record<string, unknown>> = (x): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const oneOf = <const T extends string | number>(...values: T[]): Check<T> => (x): x is T => values.includes(x as T);
+const list = <T>(item: Check<T>, max: number): Check<T[]> => (x): x is T[] => Array.isArray(x) && x.length <= max && x.every((i) => item(i));
+const object = <S extends Shape>(shape: S): Check<Data<S>> => (x): x is Data<S> => matches(x, shape);
+const optional = <T>(check: Check<T>): Optional<T> => Object.assign((x: unknown): x is T => check(x), { optional: true as const });
 
-export type ServerMessage =
-  | { v: number; t: 'WELCOME'; seq: number; d: { server_time: number; env: string; version: string } }
-  | { v: number; t: 'HEARTBEAT'; seq: number; d: { client_time: number; server_time: number } }
-  | { v: number; t: 'ERROR'; seq: number; d: { code: ErrorCode; message: string; fatal: boolean } };
+const game = oneOf('coin', 'pool', 'pingpong');
+const seat = oneOf(0, 1);
+const id = text(64);
+const user = object({ id, name: text(16) });
 
-type Check = (value: unknown) => boolean;
-type Shape = Record<string, Check>;
-
-const text = (max: number): Check => (x) => typeof x === 'string' && x.length > 0 && x.length <= max;
-const finite: Check = (x) => typeof x === 'number' && Number.isFinite(x);
-const counter: Check = (x) => Number.isSafeInteger(x) && (x as number) >= 0;
-const bool: Check = (x) => typeof x === 'boolean';
-
-const CLIENT: Record<ClientMessage['t'], Shape> = {
-  HELLO: { client: text(32) },
+export const CLIENT = {
+  // A damaged token or name must not lock anybody out: the server decides what to do with them.
+  HELLO: { client: text(32), token: optional(upTo(128)), name: optional(upTo(64)) },
+  SET_NAME: { name: upTo(64) },
+  JOIN_QUEUE: { game },
+  LEAVE_QUEUE: {},
+  CREATE_ROOM: { game },
+  JOIN_ROOM: { code: upTo(16) },
+  PLAYER_ACTION: { match_id: id, action: record },
+  LEAVE_MATCH: { match_id: id },
+  REMATCH: { match_id: id, accept: bool },
   HEARTBEAT: { client_time: finite },
-};
-const SERVER: Record<ServerMessage['t'], Shape> = {
-  WELCOME: { server_time: finite, env: text(32), version: text(32) },
-  HEARTBEAT: { client_time: finite, server_time: finite },
-  ERROR: { code: text(32), message: text(200), fatal: bool },
-};
+  CLIENT_ERROR: { code: text(32), message: upTo(MAX_MESSAGE_BYTES) },
+} satisfies Record<string, Shape>;
 
-/** Exactly these keys: missing or unknown fields are rejected. */
-function matches(value: unknown, shape: Shape): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const keys = Object.keys(value);
-  const expected = Object.keys(shape);
-  return keys.length === expected.length
-    && expected.every((k) => Object.hasOwn(value, k) && shape[k]!((value as Record<string, unknown>)[k]));
+export const SERVER = {
+  WELCOME: { user, token: optional(text(64)), server_time: finite, env: text(32), version: text(32) },
+  NAME_SET: { name: text(16) },
+  LOBBY_STATE: { tables: list(object({ game, playing: counter, queued: counter }), 10) },
+  QUEUE_STATUS: { game, state: oneOf('waiting', 'idle'), bot_at: optional(finite) },
+  ROOM_STATE: { code: text(16), game, players: list(text(16), 2) },
+  MATCH_FOUND: { match_id: id, game, seat, opponent: object({ name: text(16), elo: integer, is_bot: bool }) },
+  STATE_UPDATE: { match_id: id, phase: oneOf('WAITING', 'ACTIVE', 'PAUSED'), match_time: finite, state: record, events: list(record, 100) },
+  PLAYER_STATUS: { match_id: id, seat, status: oneOf('online', 'hidden', 'offline'), grace_until: optional(finite) },
+  GAME_OVER: { match_id: id, winner: optional(seat), reason: text(32), elo: optional(object({ before: integer, after: integer })) },
+  REMATCH_STATUS: { match_id: id, accepted: list(bool, 2) },
+  HEARTBEAT: { client_time: finite, server_time: finite },
+  ERROR: {
+    code: oneOf(
+      'BAD_MESSAGE', 'UNSUPPORTED_VERSION', 'UNAUTHORIZED', 'RATE_LIMITED', 'INVALID_ACTION', 'NOT_YOUR_TURN',
+      'ROOM_NOT_FOUND', 'ROOM_FULL', 'NAME_INVALID', 'REPLACED', 'SERVER_RESTARTING', 'INTERNAL',
+    ),
+    message: text(200),
+    fatal: bool,
+  },
+} satisfies Record<string, Shape>;
+
+export type ClientMessage = Messages<typeof CLIENT>;
+export type ServerMessage = Messages<typeof SERVER>;
+export type ServerData<T extends ServerMessage['t']> = Extract<ServerMessage, { t: T }>['d'];
+export type ErrorCode = ServerData<'ERROR'>['code'];
+
+/** Only these keys: unknown fields are rejected, and so are missing ones unless they are optional. */
+function matches(value: unknown, shape: Shape): boolean {
+  if (!record(value)) return false;
+  return Object.keys(value).every((k) => Object.hasOwn(shape, k) && shape[k]!(value[k]))
+    && Object.keys(shape).every((k) => Object.hasOwn(value, k) || 'optional' in shape[k]!);
 }
 
 export type ParseResult<T> = { ok: true; msg: T } | { ok: false; code: 'BAD_MESSAGE' | 'UNSUPPORTED_VERSION' };
 
+const ENVELOPE = { v: counter, t: text(32), seq: counter, d: record };
+
 function parse<T>(raw: string, shapes: Record<string, Shape>): ParseResult<T> {
   const bad = { ok: false, code: 'BAD_MESSAGE' } as const;
-  let value: unknown;
+  let value: any;
   try { value = JSON.parse(raw); } catch { return bad; }
-  if (!matches(value, { v: counter, t: text(32), seq: counter, d: () => true })) return bad;
+  if (!matches(value, ENVELOPE)) return bad;
   // Version goes first, so an old client gets a clear "reload" instead of a generic error.
   if (value.v !== PROTOCOL_VERSION) return { ok: false, code: 'UNSUPPORTED_VERSION' };
-  const type = value.t as string;
-  if (!Object.hasOwn(shapes, type) || !matches(value.d, shapes[type]!)) return bad;
+  if (!Object.hasOwn(shapes, value.t) || !matches(value.d, shapes[value.t]!)) return bad;
   return { ok: true, msg: value as T };
 }
 

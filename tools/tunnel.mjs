@@ -7,7 +7,7 @@ import { loadConfig } from '../server/src/config.ts';
 import { findCloudflared } from './lib.mjs';
 
 const MAX_WAIT_MINUTES = 20;
-const config = loadConfig({ PORT: process.env.PORT ?? '8090' });
+const config = loadConfig({ PORT: process.env.PORT ?? '8090', TRUST_PROXY: '1' });
 if (!existsSync(`${config.webDir}/index.html`)) { console.error('Falta el export. Corré antes: npm run build'); process.exit(1); }
 
 const tunnel = spawn(findCloudflared(), ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${config.port}`], { stdio: ['ignore', 'ignore', 'pipe'] });

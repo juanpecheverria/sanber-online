@@ -11,7 +11,7 @@ import { loadConfig, type Config } from '../src/config.ts';
 
 let dir: string;
 let app: Awaited<ReturnType<typeof startApp>>;
-const config = (over: Partial<Config> = {}): Config => ({ ...loadConfig({}), port: 0, webDir: dir, ...over });
+const config = (over: Partial<Config> = {}): Config => ({ ...loadConfig({}), port: 0, webDir: dir, dbFile: ':memory:', logDir: null, ...over });
 const url = (p = '') => `http://127.0.0.1:${app.port}${p}`;
 const connect = (origin?: string, port = app.port) => new WebSocket(`ws://127.0.0.1:${port}`, origin ? { origin } : {});
 const hello = '{"v":1,"t":"HELLO","seq":1,"d":{"client":"test"}}';
@@ -178,8 +178,9 @@ test('al apagarse avisa a los clientes', async () => {
   assert.equal((await talking).got.at(-1).d.code, 'SERVER_RESTARTING');
 });
 test('producción no arranca si falta una variable, y dice cuál', () => {
-  assert.throws(() => loadConfig({ APP_ENV: 'production', HOST: '0.0.0.0', PORT: '80' }), /ALLOWED_ORIGINS, WEB_DIR/);
+  assert.throws(() => loadConfig({ APP_ENV: 'production', HOST: '0.0.0.0', PORT: '80' }), /ALLOWED_ORIGINS, WEB_DIR, DB_FILE, LOG_DIR, TRUST_PROXY/);
   assert.throws(() => loadConfig({ ALLOWED_ORIGINS: 'https://a.com/x' }), /inválida/);
+  assert.throws(() => loadConfig({ TRUST_PROXY: 'true' }), /TRUST_PROXY/);
 });
 test('en producción localhost no es un origen permitido', async () => {
   const prod = await startApp(config({ env: 'production', allowedOrigins: ['https://bar.example'] }));

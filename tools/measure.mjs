@@ -12,7 +12,7 @@ for (const e of readdirSync(webDir, { recursive: true, withFileTypes: true })) {
   const f = path.join(e.parentPath, e.name);
   if (e.isFile() && existsSync(`${f}.br`)) download += statSync(`${f}.br`).size;
 }
-const app = await startApp({ ...loadConfig({}), port: 0, webDir });
+const app = await startApp({ ...loadConfig({}), port: 0, webDir, dbFile: ':memory:', logDir: null });
 const browser = await chromium.launch();
 const times = [];
 let sky = 0;

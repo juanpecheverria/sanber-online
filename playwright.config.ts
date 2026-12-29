@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 const server = (port: number, build: string) => ({
   command: 'node server/src/main.ts',
   url: `http://127.0.0.1:${port}/healthz`,
-  env: { PORT: String(port), WEB_DIR: `build/web-${build}` },
+  env: { PORT: String(port), WEB_DIR: `build/web-${build}`, DB_FILE: ':memory:', LOG_DIR: 'artifacts/logs' },
   reuseExistingServer: false,
 });
 

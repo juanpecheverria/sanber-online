@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { parseClientMessage, parseServerMessage } from '../../protocol/src/index.ts';
+import { CLIENT, SERVER, parseClientMessage, parseServerMessage } from '../../protocol/src/index.ts';
 
 const dir = new URL('../../protocol/examples/', import.meta.url);
 const files = readdirSync(dir);
-test('hay ejemplos', () => assert.ok(files.length >= 5));
+test('hay un ejemplo por mensaje', () => {
+  const expected = [...Object.keys(CLIENT).map((t) => `client.${t.toLowerCase()}.json`), ...Object.keys(SERVER).map((t) => `server.${t.toLowerCase()}.json`)];
+  assert.deepEqual([...files].sort(), expected.sort());
+});
 for (const file of files) {
   test(`ejemplo válido: ${file}`, () => {
     const parse = file.startsWith('client.') ? parseClientMessage : parseServerMessage;
@@ -24,9 +27,12 @@ const bad: [string, string][] = [
   ['tipo desconocido', hello({ t: 'GANE' })], ['tipo heredado', hello({ t: 'constructor' })],
   ['campo extra en el sobre', hello({ admin: true })], ['campo extra en los datos', hello({ d: { client: 'x', elo: 9999 } })],
   ['dato faltante', hello({ d: {} })], ['texto largo', hello({ d: { client: 'x'.repeat(33) } })],
+  ['dato opcional de otro tipo', hello({ d: { client: 'x', token: 5 } })], ['dato opcional nulo', hello({ d: { client: 'x', token: null } })],
+  ['juego desconocido', hello({ t: 'JOIN_QUEUE', d: { game: 'truco' } })], ['acción que no es un objeto', hello({ t: 'PLAYER_ACTION', d: { match_id: 'a', action: [] } })],
   ['seq negativo', hello({ seq: -1 })], ['seq decimal', hello({ seq: 1.5 })],
   ['Infinity por desborde', '{"v":1,"t":"HEARTBEAT","seq":1,"d":{"client_time":1e999}}'],
   ['NaN', '{"v":1,"t":"HEARTBEAT","seq":1,"d":{"client_time":NaN}}'],
 ];
 for (const [name, raw] of bad) test(`rechaza: ${name}`, () => assert.deepEqual(parseClientMessage(raw), { ok: false, code: 'BAD_MESSAGE' }));
+test('los datos opcionales pueden faltar', () => assert.equal(parseClientMessage(hello({})).ok, true));
 test('otra versión se distingue de un mensaje roto', () => assert.deepEqual(parseClientMessage(hello({ v: 2 })), { ok: false, code: 'UNSUPPORTED_VERSION' }));
