@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>El Bar 8-bit</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e24; color: #f4ecd8; font: 16px/1.4 ui-monospace, Consolas, monospace; touch-action: none; }
+  #canvas { display: block; outline: none; }
+  #sky, .notice { position: fixed; inset: 0; }
+  #sky { background: #0b0e24; transition: opacity .4s; }
+  #stars { width: 100%; height: 100%; image-rendering: pixelated; }
+  #progress { position: absolute; left: 50%; bottom: 18%; width: min(240px, 60vw); transform: translateX(-50%); }
+  #progress i { display: block; height: 4px; width: 0; background: #f2b84b; }
+  #progress p { margin: 0 0 8px; text-align: center; }
+  .notice { display: none; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; background: #0b0e24; z-index: 2; }
+  .notice.on { display: grid; }
+  button { font: inherit; color: #0b0e24; background: #f2b84b; border: 0; padding: 12px 20px; }
+  body[data-state="ready"] #sky { opacity: 0; pointer-events: none; }
+  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: grid; } }
+  @media (prefers-reduced-motion: reduce) { #sky { transition: none; } }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body data-state="loading">
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="sky">
+  <canvas id="stars" width="640" height="360"></canvas>
+  <div id="progress"><p id="label">Abriendo el bar...</p><i id="bar"></i></div>
+</div>
+<div id="rotate" class="notice"><p>Girá el teléfono para jugar</p></div>
+<div id="problem" class="notice" role="alert"><p id="reason"></p><button onclick="location.reload()">Recargar</button></div>
+<script>
+  // Drawn before the engine downloads, so the sky shows up right away.
+  (() => {
+    const c = document.getElementById('stars').getContext('2d');
+    let n = 1970;
+    const next = () => (n = (n * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 90; i++) { c.fillStyle = `rgba(255,255,255,${0.35 + next() * 0.65})`; c.fillRect(next() * 640 | 0, next() * 360 | 0, 1, 1); }
+  })();
+  const fail = (text) => {
+    document.body.dataset.state = 'failed';
+    document.getElementById('reason').textContent = text;
+    document.getElementById('problem').classList.add('on');
+  };
+  // Registered before the engine, whose own handler shows a browser alert.
+  document.getElementById('canvas').addEventListener('webglcontextlost', (e) => {
+    e.preventDefault(); e.stopImmediatePropagation();
+    fail('El navegador cortó los gráficos. Recargá para seguir.');
+  });
+</script>
+<script src="__BASE__$GODOT_URL"></script>
+<script>
+  (() => {
+    const base = '__BASE__';
+    const config = $GODOT_CONFIG;
+    config.executable = base + config.executable;
+    config.fileSizes = Object.fromEntries(Object.entries(config.fileSizes).map(([k, v]) => [base + k, v]));
+    if (typeof Engine === 'undefined') return fail('No se pudo descargar el juego. Revisá tu conexión.');
+    const missing = Engine.getMissingFeatures({ threads: false });
+    if (missing.length) return fail('Este navegador no alcanza para el juego. Probá con Chrome, Firefox o Safari actualizado.');
+    const bar = document.getElementById('bar');
+    new Engine(config).startGame({
+      onProgress: (now, total) => { if (total > 0) bar.style.width = `${Math.min(100, now / total * 100)}%`; },
+    }).then(() => { document.body.dataset.state = 'ready'; }, (e) => { console.error(e); fail('No se pudo abrir el juego. Recargá la página.'); });
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+# Nunca van al repo: documentos y archivos del asistente
+*.md
+.claude/
+.claude*
+.mcp.json
+prompt*
+tools/setup-github.mjs
+docs/reference/
+
+# Secretos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+id_rsa*
+id_ed25519*
+credentials*
+secrets/
+.npmrc
+.cloudflared/
+
+# Generados
+node_modules/
+dist/
+/build/
+artifacts/
+test-results/
+playwright-report/
+.godot/
+*.sqlite*
+*.log
