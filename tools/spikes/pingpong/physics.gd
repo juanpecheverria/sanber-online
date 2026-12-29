@@ -10,7 +10,7 @@ const NET_HEIGHT := 0.1525
 const FLOOR := -0.76
 const GRAVITY := 9.0
 const TOP_GRAVITY := 0.45
-const SIDE_ACCEL := 2.6
+const SIDE_ACCEL := 3.4
 const BOUNCE := 0.86
 const STEP := 1.0 / 240.0
 
@@ -37,10 +37,10 @@ static func advance(ball: Ball) -> String:
 		return "net"
 	if before.y > 0.0 and ball.pos.y <= 0.0 and on_table(ball.pos):
 		ball.pos.y = 0.001
-		ball.vel.y = -ball.vel.y * BOUNCE
+		ball.vel.y = -ball.vel.y * BOUNCE * (1.0 + 0.2 * minf(ball.spin.x, 0.0))
 		# Topspin kicks forward, slice brakes, side spin keeps pulling sideways.
-		ball.vel.z *= 1.0 + 0.16 * ball.spin.x
-		ball.vel.x += ball.spin.y * 0.35
+		ball.vel.z *= 1.0 + (0.28 if ball.spin.x > 0.0 else 0.6) * ball.spin.x
+		ball.vel.x += ball.spin.y * 0.5
 		ball.spin *= 0.6
 		return "bounce"
 	if ball.pos.y < FLOOR:
@@ -63,23 +63,36 @@ static func net_clearance(from: Vector3, vel: Vector3, spin: Vector2) -> float:
 
 
 ## Turns a gesture into a shot. `swing` is in screen widths per second, y up.
+## `push` is 1 to drive the ball forward, -1 to pull it short, 0 for a normal stroke.
+## A soft downward gesture is also short, so touch screens do not need a button.
 ## `assist` from 0 to 1 pulls near misses back onto the table.
-static func shot(from: Vector3, swing: Vector2, offset: float, pace: float, assist: float) -> Dictionary:
+static func shot(from: Vector3, swing: Vector2, offset: float, pace: float, assist: float, push := 0) -> Dictionary:
 	var speed := minf(swing.length(), 4.0)
 	var power := clampf((speed - 0.5) / 2.5, 0.0, 1.0)
 	var dir := swing.normalized() if power > 0.0 else Vector2.ZERO
 	var strength := 0.35 + 0.65 * power if power > 0.0 else 0.0
 	var spin := Vector2(dir.y * strength, signf(dir.x) * maxf(0.0, absf(dir.x) - 0.45) / 0.55 * strength)
+	var short := push < 0 or (push == 0 and dir.y < -0.6 and power < 0.35)
 	var raw := Vector2(
 		from.x * 0.25 + offset * 0.35 + dir.x * (0.25 + 0.6 * power) * signf(power),
 		1.95 + 1.15 * power - 0.45 * maxf(spin.x, 0.0) + 0.15 * maxf(-spin.x, 0.0))
-	var safe := Vector2(clampf(raw.x, -0.66, 0.66), clampf(raw.y, 1.7, 2.6))
+	if short:
+		spin.x = -0.75
+		raw.y = 1.68
+	elif push > 0:
+		spin.x *= 0.6
+		raw.y = 2.35 + 0.3 * power
+	var safe := Vector2(clampf(raw.x, -0.66, 0.66), clampf(raw.y, 1.65, 2.6))
 	var target := raw.lerp(safe, assist)
 	var time := lerpf(0.70, 0.40, power) * (1.0 - 0.12 * spin.x) * pace
+	if short:
+		time = 0.6 * pace
+	elif push > 0:
+		time = lerpf(0.42, 0.33, power) * pace
 	var vel := launch(from, target, time, spin)
 	for i in roundi(assist * 14.0):
 		if net_clearance(from, vel, spin) > 0.05:
 			break
 		time += 0.03
 		vel = launch(from, target, time, spin)
-	return {"vel": vel, "spin": spin, "power": power, "target": target}
+	return {"vel": vel, "spin": spin, "power": power, "target": target, "short": short, "drive": push > 0}

@@ -13,6 +13,10 @@ const SWING_THRESHOLD := 0.55
 const SWING_WINDOW := 0.05
 const HIT_NEAR := -0.36
 const HIT_FAR := 0.26
+## A slow ball can die on the table, so I may reach forward for it.
+const REACH_FAR := 0.95
+const SLOW_BALL := 2.0
+const GRIP := deg_to_rad(68.0)
 const BLOCK_Z := -0.12
 const RIVAL_Z := Physics.LENGTH + 0.12
 const TOUCH_OFFSET := Vector2(0, -46)
@@ -46,8 +50,12 @@ var _trail: Array[Vector3] = []
 var _paddle := Vector2(320, 260)
 var _history: Array[Dictionary] = []
 var _tilt := 0.0
+var _push := 0
+var _side := 1.0
+var _grip := GRIP
 var _touching := false
 var _rival_x := 0.0
+var _rival_z := RIVAL_Z
 var _rival_swing := 0.0
 var _flash := 0.0
 var _flash_at := Vector2.ZERO
@@ -87,6 +95,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if _phase == Phase.WAIT_SERVE and _my_serve:
 			_toss()
+			return
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] and not _touching:
+		_push = 0 if not event.pressed else (1 if event.button_index == MOUSE_BUTTON_LEFT else -1)
 
 
 func _clock_now() -> float:
@@ -100,6 +111,12 @@ func _process(delta: float) -> void:
 		_history.pop_front()
 	var swing := _swing(now)
 	_tilt = lerpf(_tilt, clampf(swing.x * 0.35, -0.9, 0.9), minf(1.0, delta * 18.0))
+	# Forehand on the right, backhand on the left, with a gap so it does not flicker.
+	if _paddle.x > 350.0:
+		_side = 1.0
+	elif _paddle.x < 290.0:
+		_side = -1.0
+	_grip = lerpf(_grip, _side * GRIP, minf(1.0, delta * 14.0))
 	_flash = maxf(0.0, _flash - delta * 5.0)
 	_rival_swing = maxf(0.0, _rival_swing - delta * 4.0)
 	# After a long pause (hidden tab) the game continues instead of jumping ahead.
@@ -179,13 +196,13 @@ func _simulate_rally(swing: Vector2) -> void:
 	if _in_net or _bounces != 1:
 		return
 	if _mine:
-		if _ball.pos.z >= RIVAL_Z or (_ball.vel.y < 0.0 and _ball.pos.y < 0.08):
+		if _ball.pos.z >= RIVAL_Z or (_ball.vel.y < 0.0 and _ball.pos.y < 0.12):
 			_rival_hit()
-	elif _ball.pos.z < HIT_FAR and _ball.pos.z > HIT_NEAR and _paddle_reaches():
+	elif _ball.pos.z < (REACH_FAR if _ball.vel.z > -SLOW_BALL else HIT_FAR) and _ball.pos.z > HIT_NEAR and _paddle_reaches():
 		# A moving paddle hits at once. A still one waits and blocks.
 		if swing.length() > SWING_THRESHOLD:
 			_hit(swing)
-		elif _ball.pos.z < BLOCK_Z:
+		elif _ball.pos.z < BLOCK_Z or (_ball.vel.y < 0.0 and _ball.pos.y < 0.12):
 			_hit(Vector2.ZERO)
 
 
@@ -200,11 +217,11 @@ func _paddle_reaches() -> bool:
 func _hit(swing: Vector2) -> void:
 	var at := _project(_ball.pos)
 	var offset := clampf((at.x - _paddle.x) / PADDLE_RADIUS, -1.0, 1.0)
-	var shot := Physics.shot(_ball.pos, swing, offset, _current_pace(), _knob["assist"])
+	var shot := Physics.shot(_ball.pos, swing, offset, _current_pace(), _knob["assist"], _push)
 	_launch(true, shot["vel"], shot["spin"])
 	_flash = 1.0
 	_flash_at = at
-	_play("paddle", 0.0, 1.0 + 0.35 * float(shot["power"]))
+	_play("paddle", 0.0, 0.8 if shot["short"] else 1.0 + 0.35 * float(shot["power"]) + (0.25 if shot["drive"] else 0.0))
 	_last_hit.text = _describe(shot)
 
 
@@ -234,10 +251,18 @@ func _move_rival() -> void:
 	var goal := 0.0
 	if _phase == Phase.RALLY and _mine and not _in_net and _ball.vel.z > 0.1:
 		goal = _ball.pos.x + _ball.vel.x * maxf(0.0, (RIVAL_Z - _ball.pos.z) / _ball.vel.z)
+	# He only runs in once he sees the ball brake, so short shots work better against weak rivals.
+	var goal_z := RIVAL_Z
+	if _phase == Phase.RALLY and _mine and _bounces == 1 and _ball.vel.z < SLOW_BALL:
+		goal_z = minf(RIVAL_Z, _ball.pos.z + 0.25)
+	_rival_z = move_toward(_rival_z, goal_z, (0.2 + 0.2 * float(_knob["level"])) * Physics.STEP)
 	_rival_x = move_toward(_rival_x, clampf(goal, -1.0, 1.0), (0.9 + 0.45 * float(_knob["level"])) * Physics.STEP)
 
 
 func _rival_hit() -> void:
+	if _rival_z - _ball.pos.z > 0.18:
+		_bounces = 1
+		return
 	if absf(_rival_x - _ball.pos.x) > 0.24 or _rng.randf() < 0.17 - 0.03 * float(_knob["level"]):
 		_bounces = 1
 		if absf(_rival_x - _ball.pos.x) <= 0.24:
@@ -262,6 +287,10 @@ func _rival_shot() -> void:
 	from.y = maxf(from.y, 0.1)
 	_ball.pos = from
 	var time := _rng.randf_range(0.60, 0.70) * _current_pace()
+	if level >= 3.0 and _rally > 1 and _rng.randf() < 0.05 * level:
+		spin.x = -0.75
+		target.y = Physics.LENGTH - 1.72
+		time = 0.6 * _current_pace()
 	var vel := Physics.launch(from, target, time, spin)
 	while Physics.net_clearance(from, vel, spin) < 0.05:
 		time += 0.03
@@ -307,7 +336,7 @@ func _prepare_serve() -> void:
 	var total: int = _score[0] + _score[1]
 	var each := 1 if _score[0] >= 10 and _score[1] >= 10 else 2
 	_my_serve = (total / each) % 2 == 0 if each == 2 else total % 2 == 0
-	_hint.text = "Clic para lanzar la pelota y mové la paleta para sacar" if _my_serve else ""
+	_hint.text = "Clic para lanzar la pelota y mové la paleta para sacar\nMantené clic izquierdo: remate  ·  clic derecho: cortita" if _my_serve else ""
 	if not _my_serve:
 		_ball.pos = Vector3(0, 0.28, RIVAL_Z)
 
@@ -325,15 +354,20 @@ func _point(mine: bool, why: String) -> void:
 
 
 func _describe(shot: Dictionary) -> String:
-	if shot["power"] <= 0.0:
-		return "Bloqueo"
 	var spin: Vector2 = shot["spin"]
 	var parts: Array[String] = []
-	if absf(spin.x) > 0.2:
+	if shot["short"]:
+		parts.append("Cortita")
+	elif shot["drive"]:
+		parts.append("Remate")
+	elif shot["power"] <= 0.0:
+		return "Bloqueo"
+	if absf(spin.x) > 0.2 and not shot["short"]:
 		parts.append("%s %d%%" % ["Topspin" if spin.x > 0.0 else "Cortada", absf(spin.x) * 100.0])
 	if absf(spin.y) > 0.15:
 		parts.append("Curva %s %d%%" % ["derecha" if spin.y > 0.0 else "izquierda", absf(spin.y) * 100.0])
-	parts.append("Fuerza %d%%" % (float(shot["power"]) * 100.0))
+	if not shot["short"]:
+		parts.append("Fuerza %d%%" % (float(shot["power"]) * 100.0))
 	return "  ·  ".join(parts)
 
 
@@ -395,7 +429,7 @@ func _draw_net() -> void:
 
 
 func _draw_rival() -> void:
-	var at := _project(Vector3(_rival_x, 0.12, RIVAL_Z + 0.1))
+	var at := _project(Vector3(_rival_x, 0.12, _rival_z + 0.1))
 	draw_rect(Rect2(at + Vector2(-17, -30), Vector2(34, 44)), Color("7a3b46"))
 	draw_rect(Rect2(at + Vector2(-9, -50), Vector2(18, 18)), Color("d9a679"))
 	draw_rect(Rect2(at + Vector2(-10, -53), Vector2(20, 7)), Color("35231f"))
@@ -425,10 +459,15 @@ func _draw_ball(at: Vector3) -> void:
 
 
 func _draw_paddle() -> void:
-	draw_set_transform(_paddle, _tilt)
-	draw_rect(Rect2(-6, PADDLE_RADIUS - 6.0, 12, 30), Color(0.62, 0.42, 0.24, 0.9))
-	draw_circle(Vector2.ZERO, PADDLE_RADIUS, Color(0.16, 0.1, 0.1, 0.85))
-	draw_circle(Vector2.ZERO, PADDLE_RADIUS - 3.0, Color(0.78, 0.22, 0.2, 0.62))
+	# Held sideways: the handle points to my body and the blade is seen at an angle.
+	var face := Color(0.78, 0.22, 0.2, 0.62)
+	if _push != 0:
+		face = Color(1.0, 0.55, 0.15, 0.7) if _push > 0 else Color(0.3, 0.65, 0.95, 0.7)
+	draw_set_transform(_paddle, _grip + _tilt * 0.5, Vector2(0.84, 1.06))
+	draw_rect(Rect2(-6, PADDLE_RADIUS - 6.0, 12, 32), Color(0.62, 0.42, 0.24, 0.95))
+	draw_circle(Vector2(3, 2), PADDLE_RADIUS, Color(0.1, 0.06, 0.06, 0.85))
+	draw_circle(Vector2.ZERO, PADDLE_RADIUS, Color(0.55, 0.36, 0.2, 0.85))
+	draw_circle(Vector2.ZERO, PADDLE_RADIUS - 3.0, face)
 	draw_set_transform(Vector2.ZERO)
 	if _flash > 0.0:
 		draw_arc(_flash_at, 12.0 + 22.0 * (1.0 - _flash), 0.0, TAU, 24, Color(1, 0.95, 0.75, _flash), 3.0)
@@ -441,7 +480,7 @@ func _build_ui() -> void:
 	add_child(layer)
 	_score_label = _label(layer, Rect2(240, 6, 160, 26), 18)
 	_message = _label(layer, Rect2(120, 104, 400, 60), 20)
-	_hint = _label(layer, Rect2(80, 332, 480, 24), 12)
+	_hint = _label(layer, Rect2(80, 324, 480, 34), 11)
 	_last_hit = _label(layer, Rect2(120, 34, 400, 20), 12)
 	var button := Button.new()
 	button.text = "Ajustes (Tab)"
@@ -536,5 +575,5 @@ func _publish() -> void:
 	JavaScriptBridge.get_interface("window").__spike = JSON.stringify({
 		"phase": Phase.keys()[_phase], "mine": _mine, "myServe": _my_serve, "bounces": _bounces,
 		"ball": [at.x, at.y], "z": _ball.pos.z, "vy": _ball.vel.y, "rally": _rally, "best": _best_rally,
-		"score": _score, "hit": _last_hit.text, "message": _message.text,
+		"score": _score, "hit": _last_hit.text, "push": _push, "message": _message.text,
 	})

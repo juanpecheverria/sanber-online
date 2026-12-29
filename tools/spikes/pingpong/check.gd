@@ -29,6 +29,27 @@ func _initialize() -> void:
 		var start := Vector3(0, 0.35, -0.1)
 		var shot := Physics.shot(start, swing[1], 0.0, 1.0, 0.6)
 		_check("%s lands with default assist" % swing[0], _lands(start, shot))
+	for assist: float in [0.6, 1.0]:
+		var landed := 0
+		var died := 0
+		var drives := 0
+		for i in 500:
+			var start := Vector3(rng.randf_range(-0.5, 0.5), rng.randf_range(0.15, 0.55), rng.randf_range(-0.3, 0.2))
+			var swing := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.0, 1.5)
+			var short := Physics.shot(start, swing, 0.0, 1.0, assist, -1)
+			landed += int(_lands(start, short))
+			died += int(_second_bounce_on_table(start, short))
+			drives += int(_lands(start, Physics.shot(start, swing, 0.0, 1.0, assist, 1)))
+		print("assist %.1f: short lands %d%%, dies on the table %d%%, drive lands %d%%" % [assist, landed / 5.0, died / 5.0, drives / 5.0])
+		_check("short shots are usable, assist %.1f" % assist, landed > 440 and died > 350)
+		_check("drives are usable, assist %.1f" % assist, drives > 400)
+	var middle := Vector3(0, 0.35, -0.1)
+	var normal: Vector3 = Physics.shot(middle, Vector2(0, 1.0), 0.0, 1.0, 0.6)["vel"]
+	var drive: Vector3 = Physics.shot(middle, Vector2(0, 1.0), 0.0, 1.0, 0.6, 1)["vel"]
+	var short_vel: Vector3 = Physics.shot(middle, Vector2(0, 1.0), 0.0, 1.0, 0.6, -1)["vel"]
+	print("forward speed m/s: short %.1f, normal %.1f, drive %.1f" % [short_vel.z, normal.z, drive.z])
+	_check("push changes forward speed", short_vel.z < normal.z and normal.z * 1.25 < drive.z)
+	_check("soft downward gesture is short", Physics.shot(middle, Vector2(0, -0.8), 0.0, 1.0, 0.6)["short"])
 	print("CHECK: %s" % ("ok" if _failed == 0 else "%d failed" % _failed))
 	quit(1 if _failed else 0)
 
@@ -48,6 +69,22 @@ func _first_bounce(from: Vector3, vel: Vector3, spin: Vector2) -> Vector3:
 		ball.vel += Physics.acceleration(spin) * Physics.STEP
 		ball.pos += ball.vel * Physics.STEP
 	return ball.pos
+
+
+func _second_bounce_on_table(from: Vector3, shot: Dictionary) -> bool:
+	var ball := Physics.Ball.new()
+	ball.pos = from
+	ball.vel = shot["vel"]
+	ball.spin = shot["spin"]
+	var bounces := 0
+	for i in 3000:
+		match Physics.advance(ball):
+			"bounce":
+				bounces += 1
+				if bounces == 2:
+					return true
+			"net", "floor": return false
+	return false
 
 
 func _lands(from: Vector3, shot: Dictionary) -> bool:
