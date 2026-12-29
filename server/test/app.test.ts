@@ -79,24 +79,75 @@ for (const origin of ['https://malo.example', undefined, 'null']) {
     res.destroy();
   });
 }
-test('cortes bruscos durante el rechazo no tiran el servidor', async () => {
-  const request = `GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: https://malo.example\r\n\r\n`;
-  await Promise.all(Array.from({ length: 50 }, async () => {
-    const socket = tcp(app.port, '127.0.0.1');
+const upgrade = (origin: string, port = app.port) => `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: ${origin}\r\n\r\n`;
+test('un corte brusco después del rechazo no tira el servidor', async () => {
+  // The test runner swallows these, but in production each one would end the process.
+  const crashes: Error[] = [];
+  const record = (e: Error) => { crashes.push(e); };
+  process.on('uncaughtException', record);
+  await Promise.all(Array.from({ length: 20 }, async () => {
+    const socket = tcp({ port: app.port, host: '127.0.0.1', allowHalfOpen: true });
     socket.on('error', () => {});
-    await once(socket, 'connect');
-    socket.write(request.repeat(3), () => socket.resetAndDestroy());
+    socket.once('data', () => socket.resetAndDestroy());
+    socket.write(upgrade('https://malo.example'));
     await once(socket, 'close');
   }));
   await new Promise((r) => setTimeout(r, 100));
+  process.off('uncaughtException', record);
+  assert.deepEqual(crashes, []);
   assert.equal((await fetch(url('/healthz'))).status, 200);
+});
+test('un rechazado que no cierra su lado no traba el apagado', { timeout: 5000 }, async () => {
+  const other = await startApp(config());
+  const socket = tcp({ port: other.port, host: '127.0.0.1', allowHalfOpen: true });
+  socket.on('error', () => {});
+  socket.write(upgrade('https://malo.example', other.port));
+  await once(socket, 'data');
+  try { assert.equal(await Promise.race([other.close().then(() => 'cerró'), new Promise((r) => setTimeout(r, 2500, 'trabado'))]), 'cerró'); }
+  finally { socket.destroy(); }
+});
+/** Raw client that writes masked frames and never reads the answers. */
+async function flood(opcode: number, payload: (n: number) => string) {
+  let sent = 1;
+  const frame = (op: number, data: Buffer) => Buffer.concat([Buffer.from([0x80 | op, 0x80 | data.length, 0, 0, 0, 0]), data]);
+  const socket = tcp(app.port, '127.0.0.1');
+  let closed = false;
+  socket.on('error', () => {});
+  socket.on('close', () => { closed = true; });
+  socket.write(upgrade(url()));
+  await once(socket, 'data');
+  socket.pause();
+  socket.write(frame(1, Buffer.from(hello)));
+  const end = Date.now() + 4000;
+  while (!closed && Date.now() < end) {
+    if (socket.writableLength < 4e6) socket.write(Buffer.concat(Array.from({ length: 2000 }, () => frame(opcode, Buffer.from(payload(++sent))))));
+    await new Promise((r) => setTimeout(r, 2));
+    if (((await (await fetch(url('/healthz'))).json()) as any).connections === 0) closed = true;
+  }
+  socket.destroy();
+  return closed;
+}
+for (const [name, opcode, payload] of [['HEARTBEAT', 1, (n: number) => `{"v":1,"t":"HEARTBEAT","seq":${n},"d":{"client_time":1}}`], ['ping', 9, () => 'x'.repeat(120)]] as const) {
+  test(`quien manda ${name} sin leer las respuestas queda desconectado`, async () => assert.equal(await flood(opcode, payload), true));
+}
+test('un seq repetido o menor se descarta', async () => {
+  const ws = connect(url());
+  await once(ws, 'open');
+  const times: number[] = [];
+  ws.on('message', (m) => { const x = JSON.parse(m.toString()); if (x.t === 'HEARTBEAT') times.push(x.d.client_time); });
+  ws.send(hello);
+  for (const [seq, time] of [[9, 1], [3, 2], [9, 3], [10, 4]]) ws.send(JSON.stringify({ v: 1, t: 'HEARTBEAT', seq, d: { client_time: time } }));
+  while (!times.includes(4)) await once(ws, 'message');
+  assert.deepEqual(times, [1, 4]);
+  ws.close();
+  await once(ws, 'close');
 });
 test('errores del cliente cierran la conexión con su motivo', async () => {
   const cases: [string, (string | Buffer)[], string][] = [
     ['basura', ['hola'], 'BAD_MESSAGE'],
     ['binario', [Buffer.from(hello)], 'BAD_MESSAGE'],
     ['sin saludo', ['{"v":1,"t":"HEARTBEAT","seq":1,"d":{"client_time":1}}'], 'UNAUTHORIZED'],
-    ['saludo doble', [hello, hello], 'BAD_MESSAGE'],
+    ['saludo doble', [hello, hello.replace('"seq":1', '"seq":2')], 'BAD_MESSAGE'],
     ['versión vieja', [hello.replace('"v":1', '"v":0')], 'UNSUPPORTED_VERSION'],
   ];
   await Promise.all(cases.map(async ([name, messages, expected]) => {

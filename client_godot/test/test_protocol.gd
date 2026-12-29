@@ -32,5 +32,10 @@ func test_rejects_invalid_messages() -> void:
 		assert_true(Protocol.decode(raw).is_empty(), raw)
 
 
+func test_understands_errors_from_a_newer_server() -> void:
+	var newer := '{"v":2,"t":"ERROR","seq":1,"d":{"code":"UNSUPPORTED_VERSION","message":"Hay una versión nueva, recargá","fatal":true}}'
+	assert_eq(Protocol.decode(newer).get("d", {}).get("message", ""), "Hay una versión nueva, recargá")
+
+
 func test_integers_stay_integers_on_the_wire() -> void:
 	assert_string_contains(Protocol.encode("HEARTBEAT", 7, {"client_time": 1500}), '"seq":7')

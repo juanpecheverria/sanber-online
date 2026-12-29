@@ -23,9 +23,16 @@ test('debug: el juego carga, saluda y mide la conexión', async ({ page }, info)
 });
 
 test('release: carga y no expone el hook de pruebas', async ({ page }, info) => {
+  const errors: string[] = [];
+  const received: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('websocket', (ws) => ws.on('framereceived', (f) => received.push(JSON.parse(String(f.payload)).t)));
   await page.goto(RELEASE);
   await ready(page);
-  await page.waitForTimeout(1500);
+  await expect.poll(() => received, { timeout: 15_000 }).toEqual(expect.arrayContaining(['WELCOME', 'HEARTBEAT']));
+  await page.waitForTimeout(600);
+  expect(errors).toEqual([]);
   expect(await page.evaluate(() => '__barTest' in window)).toBe(false);
   await page.screenshot({ path: `artifacts/release-${info.project.name}.png` });
 });

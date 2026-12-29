@@ -2,6 +2,7 @@
 import { run } from './lib.mjs';
 
 const node = process.execPath;
+const MIN_SERVER_TESTS = 40;
 const steps = {
   'repo limpio': ['tools/check-repo.mjs'],
   tipos: ['node_modules/typescript/bin/tsc', '-p', '.'],
@@ -10,7 +11,12 @@ const steps = {
 };
 const results = await Promise.all(Object.entries(steps).map(async ([name, args]) => {
   const start = Date.now();
-  const { code, out } = await run(node, args);
+  let { code, out } = await run(node, args);
+  // node --test succeeds when it finds no tests at all.
+  if (name === 'servidor' && Number(out.match(/^(?:ℹ|#) pass (\d+)/m)?.[1] ?? 0) < MIN_SERVER_TESTS) {
+    code = 1;
+    out += `\nEsperaba al menos ${MIN_SERVER_TESTS} tests del servidor en verde.`;
+  }
   console.log(`${code === 0 ? 'OK   ' : 'FALLA'} ${name} (${((Date.now() - start) / 1000).toFixed(1)} s)`);
   return { name, code, out };
 }));

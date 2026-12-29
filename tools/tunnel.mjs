@@ -13,12 +13,25 @@ if (!existsSync(`${config.webDir}/index.html`)) { console.error('Falta el export
 const tunnel = spawn(findCloudflared(), ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${config.port}`], { stdio: ['ignore', 'ignore', 'pipe'] });
 let app;
 let log = '';
-const stop = async (code = 0) => { tunnel.kill(); await app?.close(); process.exit(code); };
+let stopping = false;
+const stop = async (code = 0) => {
+  if (stopping) return;
+  stopping = true;
+  tunnel.kill();
+  await app?.close();
+  process.exit(code);
+};
+process.on('exit', (code) => console.log(`Túnel cerrado (código ${code}).`));
 tunnel.on('error', () => { console.error('No encontré cloudflared. Instalalo con: winget install Cloudflare.cloudflared'); process.exit(1); });
-tunnel.on('exit', (code) => { console.error('El túnel se cerró.'); stop(code ?? 1); });
+tunnel.on('exit', (code) => {
+  if (stopping) return;
+  console.error(`cloudflared se cerró solo (código ${code}). Lo último que dijo:\n${log.slice(-1500)}`);
+  stop(1);
+});
 tunnel.stderr.on('data', (chunk) => { log = (log + chunk).slice(-20000); });
-process.on('SIGINT', () => stop());
-process.on('SIGTERM', () => stop());
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
+  process.on(signal, () => { console.log(`Cerrando: llegó ${signal}${signal === 'SIGINT' ? ' (Ctrl+C)' : ''}.`); stop(); });
+}
 
 let link;
 for (let i = 0; i < 200 && !link; i++) {

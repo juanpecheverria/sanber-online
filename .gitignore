@@ -11,6 +11,8 @@ docs/reference/
 .env
 .env.*
 !.env.example
+*.env
+.envrc
 *.pem
 *.key
 *.p12
@@ -32,4 +34,6 @@ test-results/
 playwright-report/
 .godot/
 *.sqlite*
+*.db
+*.db-*
 *.log

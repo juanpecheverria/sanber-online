@@ -24,7 +24,8 @@ static func decode(raw: String) -> Dictionary:
 	if typeof(type) != TYPE_STRING or not SERVER_FIELDS.has(type) or typeof(msg.get("d")) != TYPE_DICTIONARY:
 		return {}
 	var version: Variant = msg.get("v")
-	if typeof(version) != TYPE_FLOAT or int(version) != VERSION:
+	# Errors are read in any version: that is how an old client learns it must reload.
+	if typeof(version) != TYPE_FLOAT or (int(version) != VERSION and type != "ERROR"):
 		return {}
 	var fields: Dictionary = SERVER_FIELDS[type]
 	for key: String in fields:
