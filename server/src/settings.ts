@@ -7,6 +7,41 @@ export const SETTINGS = {
   match: { maxPauses: 2 },
   elo: { initial: 1200, provisionalGames: 5, provisionalK: 64, k: 32 },
   coin: { graceMs: 30_000, turnMs: 15_000, winScore: 3, maxTimeouts: 3 },
+  pool: {
+    graceMs: 30_000,
+    turnMs: 30_000,
+    maxTimeouts: 3,
+    /** How far from the centre the tip can hit, in radii. */
+    maxTipOffset: 0.5,
+    /** Metres and seconds. A 7 foot table, the usual one in a bar. */
+    physics: {
+      length: 1.98,
+      width: 0.99,
+      radius: 0.028575,
+      rackGap: 0.0002,
+      /** Balls this close share a hit, as in a rack. */
+      touchGap: 0.0003,
+      /** `mouth`: from the corner, or from the middle, to where the cushion starts. */
+      corner: { mouth: 0.085, radius: 0.055 },
+      side: { mouth: 0.065, radius: 0.05, depth: 0.025 },
+      /** Of the cue ball at full power. */
+      maxSpeed: 7,
+      slideFriction: 0.2,
+      rollFriction: 0.01,
+      /** Side spin lost to the cloth, in rad/s each second. */
+      spinLoss: 10,
+      ballBounce: 0.94,
+      railBounce: 0.8,
+      railFriction: 0.2,
+      stepMs: 2,
+      /** How far a ball can be drawn from its real path. */
+      keyframeError: 0.0005,
+      /** Softer contacts are not reported. */
+      quietSpeed: 0.05,
+      /** No real shot gets here. */
+      maxSeconds: 30,
+    },
+  },
   lobby: {
     tickMs: 100,
     botAfterMs: 20_000,
