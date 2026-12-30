@@ -15,6 +15,31 @@ export const MIGRATIONS = [
      created_at INTEGER NOT NULL,
      last_seen_at INTEGER NOT NULL
    ) STRICT;`,
+  `CREATE TABLE ratings (
+     user_id TEXT NOT NULL REFERENCES users (id),
+     game TEXT NOT NULL,
+     elo INTEGER NOT NULL,
+     games_played INTEGER NOT NULL,
+     PRIMARY KEY (user_id, game)
+   ) STRICT;
+   CREATE TABLE matches (
+     id TEXT PRIMARY KEY,
+     game TEXT NOT NULL,
+     reason TEXT NOT NULL,
+     winner_seat INTEGER,
+     is_bot INTEGER NOT NULL,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE TABLE match_players (
+     match_id TEXT NOT NULL REFERENCES matches (id),
+     seat INTEGER NOT NULL,
+     user_id TEXT REFERENCES users (id),
+     elo_before INTEGER,
+     elo_after INTEGER,
+     rtt_avg INTEGER,
+     PRIMARY KEY (match_id, seat)
+   ) STRICT;`,
 ];
 
 /** All or nothing. */

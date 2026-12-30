@@ -4,7 +4,7 @@ class_name Protocol
 const VERSION := 1
 
 const SERVER_FIELDS := {
-	"WELCOME": {"user": TYPE_DICTIONARY, "server_time": TYPE_FLOAT, "env": TYPE_STRING, "version": TYPE_STRING},
+	"WELCOME": {"user": TYPE_DICTIONARY, "server_time": TYPE_FLOAT, "env": TYPE_STRING, "version": TYPE_STRING, "place": TYPE_STRING},
 	"NAME_SET": {"name": TYPE_STRING},
 	"LOBBY_STATE": {"tables": TYPE_ARRAY},
 	"QUEUE_STATUS": {"game": TYPE_STRING, "state": TYPE_STRING},
@@ -13,7 +13,7 @@ const SERVER_FIELDS := {
 	"STATE_UPDATE": {"match_id": TYPE_STRING, "phase": TYPE_STRING, "match_time": TYPE_FLOAT, "state": TYPE_DICTIONARY, "events": TYPE_ARRAY},
 	"PLAYER_STATUS": {"match_id": TYPE_STRING, "seat": TYPE_FLOAT, "status": TYPE_STRING},
 	"GAME_OVER": {"match_id": TYPE_STRING, "reason": TYPE_STRING},
-	"REMATCH_STATUS": {"match_id": TYPE_STRING, "accepted": TYPE_ARRAY},
+	"REMATCH_STATUS": {"match_id": TYPE_STRING, "accepted": TYPE_ARRAY, "open": TYPE_BOOL},
 	"HEARTBEAT": {"client_time": TYPE_FLOAT, "server_time": TYPE_FLOAT},
 	"ERROR": {"code": TYPE_STRING, "message": TYPE_STRING, "fatal": TYPE_BOOL},
 }

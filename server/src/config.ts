@@ -41,6 +41,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     dbFile: env.DB_FILE ?? 'data/bar.sqlite',
     logDir: env.LOG_DIR ?? 'logs',
     trustProxy: trustProxy === '1',
-    helloTimeoutMs: 5000, pingIntervalMs: 15000,
+    helloTimeoutMs: 5000, pingIntervalMs: 6000,
   };
 }

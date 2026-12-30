@@ -7,12 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { WebSocket } from 'ws';
-import { parseServerMessage } from '../../protocol/src/index.ts';
 import { startApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { clientIp, groupIp, IpGuard, RateLimiter } from '../src/limits.ts';
+import { createLobby } from '../src/lobby.ts';
 import { SETTINGS } from '../src/settings.ts';
 import { attachWebSocket } from '../src/ws.ts';
+import { join } from './client.ts';
 
 test('limit: counts any stretch of time, and refusals do not count', () => {
   const limiter = new RateLimiter({ max: 2, perMs: 1000 });
@@ -22,8 +23,9 @@ test('limit: counts any stretch of time, and refusals do not count', () => {
 });
 
 test('ip: limits open connections and how often they open, and forgets who left', () => {
-  const guard = new IpGuard({ maxOpen: 2, connects: { max: 3, perMs: 1000 } });
+  const guard = new IpGuard({ maxOpen: 2, connects: { max: 3, perMs: 1000 }, reports: { max: 1, perMs: 1000 } });
   assert.deepEqual([guard.enter('a', 0), guard.enter('a', 0), guard.enter('a', 0), guard.enter('b', 0)], [true, true, false, true]);
+  assert.deepEqual([guard.canReport('a', 0), guard.canReport('a', 0), guard.canReport('b', 0), guard.canReport('z', 0)], [true, false, true, false]);
   guard.leave('a');
   assert.equal(guard.enter('a', 1), true);
   guard.leave('a');
@@ -55,33 +57,13 @@ async function start(t: TestContext) {
   return { port: app.port, stop, readLog: () => readdirSync(logDir).map((f) => readFileSync(path.join(logDir, f), 'utf8')).join('') };
 }
 
-/** A client that keeps everything it receives, and checks it against the protocol. */
-async function join(port: number, greeting: object = {}) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}`, { origin: `http://127.0.0.1:${port}` });
-  const got: any[] = [];
-  let seq = 0;
-  const closed = once(ws, 'close').then(([code]) => code as number);
-  ws.on('message', (m) => { assert.equal(parseServerMessage(m.toString()).ok, true, m.toString()); got.push(JSON.parse(m.toString())); });
-  await once(ws, 'open');
-  const send = (type: string, d: object = {}) => ws.send(JSON.stringify({ v: 1, t: type, seq: ++seq, d }));
-  /** Sends and waits for the answer. */
-  const ask = async (type: string, d: object = {}) => {
-    const next = once(ws, 'message');
-    send(type, d);
-    await next;
-    return got.at(-1);
-  };
-  const welcome = (await ask('HELLO', { client: 'test', ...greeting })).d;
-  return { ws, got, send, ask, closed, welcome };
-}
-
 test('session: the same token brings back the same user, with the new name', async (t) => {
   const { port } = await start(t);
   const first = await join(port, { name: 'La Tana' });
   assert.equal(first.welcome.user.name, 'La Tana');
-  assert.deepEqual((await first.ask('SET_NAME', { name: ' El  Colo ' })).d, { name: 'El Colo' });
-  const bad = await first.ask('SET_NAME', { name: '<script>' });
-  assert.deepEqual([bad.d.code, bad.d.fatal], ['NAME_INVALID', false]);
+  assert.deepEqual(await first.ask('SET_NAME', { name: ' El  Colo ' }, 'NAME_SET'), { name: 'El Colo' });
+  const bad = await first.ask('SET_NAME', { name: '<script>' }, 'ERROR');
+  assert.deepEqual([bad.code, bad.fatal], ['NAME_INVALID', false]);
   const again = await join(port, { token: first.welcome.token });
   assert.deepEqual(again.welcome.user, { id: first.welcome.user.id, name: 'El Colo' });
   assert.equal('token' in again.welcome, false);
@@ -115,7 +97,7 @@ test('log: tells the story of a connection without token, name or address', asyn
   const { port, stop, readLog } = await start(t);
   const { ask, send, closed, welcome } = await join(port, { name: 'Secretísimo' });
   send('CLIENT_ERROR', { code: 'WEBGL', message: 'x'.repeat(900) });
-  await ask('HEARTBEAT', { client_time: 1 });
+  await ask('HEARTBEAT', { client_time: 1 }, 'HEARTBEAT');
   send('HELLO', { client: 'test', token: welcome.token });
   await closed;
   await stop();
@@ -134,19 +116,25 @@ test('a failure in the server closes that connection with a reason, and the rest
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
   const events: string[] = [];
+  const log = (event: string) => { events.push(event); };
+  const results = { rating: () => ({ elo: 1200, gamesPlayed: 0 }), save: () => null };
   const sockets = attachWebSocket(server, {
-    config: loadConfig({}), isAllowedOrigin: () => true, log: (event) => { events.push(event); },
+    config: loadConfig({}), isAllowedOrigin: () => true, log, lobby: createLobby({ results, log }),
     sessions: {
       open: (token) => { if (token) throw new Error('disk full'); return { user: { id: 'u', name: 'Ana' }, token: 'x' }; },
       rename: () => null,
     },
   });
   const healthy = await join(port);
-  const broken = await join(port, { token: 'boom' });
-  assert.deepEqual([broken.got[0].d.code, broken.got[0].d.fatal], ['INTERNAL', true]);
-  assert.equal(await broken.closed, 1011);
+  const broken = new WebSocket(`ws://127.0.0.1:${port}`);
+  await once(broken, 'open');
+  const answer = once(broken, 'message');
+  broken.send('{"v":1,"t":"HELLO","seq":1,"d":{"client":"test","token":"boom"}}');
+  const { d } = JSON.parse((await answer)[0]);
+  assert.deepEqual([d.code, d.fatal], ['INTERNAL', true]);
+  assert.equal((await once(broken, 'close'))[0], 1011);
   assert.ok(events.includes('internal_error'));
-  assert.equal((await healthy.ask('HEARTBEAT', { client_time: 7 })).d.client_time, 7);
+  assert.equal((await healthy.ask('HEARTBEAT', { client_time: 7 }, 'HEARTBEAT')).client_time, 7);
   await sockets.close();
   server.close();
 });

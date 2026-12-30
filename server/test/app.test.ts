@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect as tcp } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { after, before, test } from 'node:test';
 import { WebSocket } from 'ws';
 import { startApp } from '../src/app.ts';
 import { loadConfig, type Config } from '../src/config.ts';
+import { SETTINGS } from '../src/settings.ts';
 
 let dir: string;
 let app: Awaited<ReturnType<typeof startApp>>;
@@ -67,7 +68,8 @@ test('HELLO recibe WELCOME y HEARTBEAT recibe respuesta', async () => {
   assert.equal(welcome.t, 'WELCOME');
   assert.equal(welcome.d.env, 'development');
   ws.send('{"v":1,"t":"HEARTBEAT","seq":2,"d":{"client_time":42}}');
-  const beat = JSON.parse((await once(ws, 'message'))[0]);
+  let beat;
+  do beat = JSON.parse((await once(ws, 'message'))[0]); while (beat.t !== 'HEARTBEAT');
   assert.equal(beat.d.client_time, 42);
   ws.close();
   await once(ws, 'close');
@@ -107,14 +109,14 @@ test('un rechazado que no cierra su lado no traba el apagado', { timeout: 5000 }
   finally { socket.destroy(); }
 });
 /** Raw client that writes masked frames and never reads the answers. */
-async function flood(opcode: number, payload: (n: number) => string) {
+async function flood(opcode: number, payload: (n: number) => string, port = app.port) {
   let sent = 1;
   const frame = (op: number, data: Buffer) => Buffer.concat([Buffer.from([0x80 | op, 0x80 | data.length, 0, 0, 0, 0]), data]);
-  const socket = tcp(app.port, '127.0.0.1');
+  const socket = tcp(port, '127.0.0.1');
   let closed = false;
   socket.on('error', () => {});
   socket.on('close', () => { closed = true; });
-  socket.write(upgrade(url()));
+  socket.write(upgrade(`http://127.0.0.1:${port}`, port));
   await once(socket, 'data');
   socket.pause();
   socket.write(frame(1, Buffer.from(hello)));
@@ -122,7 +124,7 @@ async function flood(opcode: number, payload: (n: number) => string) {
   while (!closed && Date.now() < end) {
     if (socket.writableLength < 4e6) socket.write(Buffer.concat(Array.from({ length: 2000 }, () => frame(opcode, Buffer.from(payload(++sent))))));
     await new Promise((r) => setTimeout(r, 2));
-    if (((await (await fetch(url('/healthz'))).json()) as any).connections === 0) closed = true;
+    if (((await (await fetch(`http://127.0.0.1:${port}/healthz`)).json()) as any).connections === 0) closed = true;
   }
   socket.destroy();
   return closed;
@@ -130,6 +132,16 @@ async function flood(opcode: number, payload: (n: number) => string) {
 for (const [name, opcode, payload] of [['HEARTBEAT', 1, (n: number) => `{"v":1,"t":"HEARTBEAT","seq":${n},"d":{"client_time":1}}`], ['ping', 9, () => 'x'.repeat(120)]] as const) {
   test(`quien manda ${name} sin leer las respuestas queda desconectado`, async () => assert.equal(await flood(opcode, payload), true));
 }
+test('sin límite de frecuencia, igual corta a quien acumula respuestas sin leer', async (t) => {
+  const limit = SETTINGS.limits.messages.HEARTBEAT;
+  const original = { ...limit };
+  const logDir = mkdtempSync(path.join(os.tmpdir(), 'bar-flood-'));
+  const open = await startApp(config({ logDir }));
+  t.after(() => { Object.assign(limit, original); rmSync(logDir, { recursive: true, force: true }); });
+  Object.assign(limit, { max: 1, perMs: 0 });
+  try { assert.equal(await flood(1, (n) => `{"v":1,"t":"HEARTBEAT","seq":${n},"d":{"client_time":1}}`, open.port), true); } finally { await open.close(); }
+  assert.match(readFileSync(path.join(logDir, readdirSync(logDir)[0]!), 'utf8'), /"reason":"not_reading"/);
+});
 test('un seq repetido o menor se descarta', async () => {
   const ws = connect(url());
   await once(ws, 'open');

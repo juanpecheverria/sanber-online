@@ -49,6 +49,8 @@ export class Match<State, Action, View> {
     return this.phase === 'ACTIVE' ? this.#played + now - this.#runningSince : this.#played;
   }
 
+  graceUntil(seat: Seat): number | null { return this.#graceUntil[seat]; }
+
   viewFor(seat: Seat): View { return this.#options.mode.viewFor(this.#state, seat); }
 
   /** Returns what happened since the last call. */

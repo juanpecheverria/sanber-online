@@ -105,3 +105,15 @@ test('log: a failure to write does not stop the server', (t) => {
   openLog(file).log('connect');
   assert.equal(complaint.mock.callCount(), 1);
 });
+
+test('log: one day cannot fill the disk, not even after reopening', () => {
+  const folder = path.join(dir, 'full');
+  for (let round = 0; round < 2; round++) {
+    const { log, close } = openLog(folder, () => 0, 1000);
+    for (let i = 0; i < 100; i++) log('connect', { conn_id: 'abcdefgh' });
+    close();
+  }
+  const text = readFileSync(path.join(folder, '1970-01-01.log'), 'utf8');
+  assert.ok(text.length < 1300, `${text.length} bytes`);
+  assert.match(text, /"event":"log_full"/);
+});

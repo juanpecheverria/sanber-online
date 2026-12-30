@@ -20,7 +20,7 @@ func test_decodes_every_server_example() -> void:
 
 func test_encodes_like_every_client_example() -> void:
 	var examples := _examples("client.")
-	assert_eq(examples.size(), 11)
+	assert_eq(examples.size(), 13)
 	for file: String in examples:
 		var expected: Dictionary = JSON.parse_string(examples[file])
 		var raw := Protocol.encode(expected["t"], int(expected["seq"]), expected["d"])

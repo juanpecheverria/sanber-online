@@ -35,24 +35,27 @@ export const CLIENT = {
   LEAVE_QUEUE: {},
   CREATE_ROOM: { game },
   JOIN_ROOM: { code: upTo(16) },
+  LEAVE_ROOM: {},
   PLAYER_ACTION: { match_id: id, action: record },
   LEAVE_MATCH: { match_id: id },
   REMATCH: { match_id: id, accept: bool },
   HEARTBEAT: { client_time: finite },
   CLIENT_ERROR: { code: text(32), message: upTo(MAX_MESSAGE_BYTES) },
+  /** What the network looked like from the browser. `ago` is in ms, so its clock does not matter. */
+  CLIENT_LOG: { events: list(object({ ago: counter, event: oneOf('open', 'welcome', 'closed', 'retry', 'hidden', 'visible', 'error'), code: optional(integer) }), 50) },
 } satisfies Record<string, Shape>;
 
 export const SERVER = {
-  WELCOME: { user, token: optional(text(64)), server_time: finite, env: text(32), version: text(32) },
+  WELCOME: { user, token: optional(text(64)), server_time: finite, env: text(32), version: text(32), place: oneOf('hub', 'queue', 'room', 'match') },
   NAME_SET: { name: text(16) },
   LOBBY_STATE: { tables: list(object({ game, playing: counter, queued: counter }), 10) },
   QUEUE_STATUS: { game, state: oneOf('waiting', 'idle'), bot_at: optional(finite) },
   ROOM_STATE: { code: text(16), game, players: list(text(16), 2) },
   MATCH_FOUND: { match_id: id, game, seat, opponent: object({ name: text(16), elo: integer, is_bot: bool }) },
-  STATE_UPDATE: { match_id: id, phase: oneOf('WAITING', 'ACTIVE', 'PAUSED'), match_time: finite, state: record, events: list(record, 100) },
+  STATE_UPDATE: { match_id: id, phase: oneOf('WAITING', 'ACTIVE', 'PAUSED', 'FINISHED', 'ABORTED'), match_time: finite, state: record, events: list(record, 100) },
   PLAYER_STATUS: { match_id: id, seat, status: oneOf('online', 'hidden', 'offline'), grace_until: optional(finite) },
   GAME_OVER: { match_id: id, winner: optional(seat), reason: text(32), elo: optional(object({ before: integer, after: integer })) },
-  REMATCH_STATUS: { match_id: id, accepted: list(bool, 2) },
+  REMATCH_STATUS: { match_id: id, accepted: list(bool, 2), open: bool },
   HEARTBEAT: { client_time: finite, server_time: finite },
   ERROR: {
     code: oneOf(

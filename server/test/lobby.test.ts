@@ -1,0 +1,441 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { openDatabase } from '../src/db.ts';
+import { coinMode } from '../src/game/coin.ts';
+import { createLobby, type Client } from '../src/lobby.ts';
+import { createResults } from '../src/results.ts';
+import { SETTINGS } from '../src/settings.ts';
+
+const rules = SETTINGS.lobby;
+
+/** A whole bar with a clock that only moves when told. */
+function bar(options: { failingSave?: boolean } = {}) {
+  let now = 1_000_000;
+  const db = openDatabase(':memory:');
+  const results = createResults(db);
+  if (options.failingSave) results.save = () => { throw new Error('disk full'); };
+  const logs: any[] = [];
+  const lobby = createLobby({ results, now: () => now, log: (event, data) => { logs.push({ event, ...data }); }, modes: { coin: coinMode() } });
+  const people: any[] = [];
+  const enter = (id: string) => {
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) db.prepare('INSERT INTO users VALUES (?, ?, 1)').run(id, id);
+    const got: any[] = [];
+    const client: Client = {
+      send: (t, d) => { got.push({ t, ...structuredClone(d) }); }, warn: (code) => { got.push({ t: 'ERROR', code }); }, replaced: () => { got.push({ t: 'REPLACED' }); },
+    };
+    const person = {
+      id, got, awake: true, client,
+      last: (t: string) => got.findLast((m) => m.t === t),
+      out: () => { person.awake = false; lobby.disconnect(id, client); },
+    };
+    people.push(person);
+    lobby.connect({ id, name: id }, client);
+    return person;
+  };
+  /** Time passes with every awake tab sending its heartbeat. */
+  const pass = (ms: number) => {
+    for (const end = now + ms; now < end;) {
+      now = Math.min(end, now + 1000);
+      for (const p of people) if (p.awake) lobby.seen(p.id);
+      lobby.tick();
+    }
+  };
+  const table = () => {
+    const a = enter('ana');
+    const b = enter('beto');
+    lobby.createRoom('ana', 'coin');
+    lobby.joinRoom('beto', a.last('ROOM_STATE').code);
+    return { a, b, id: a.last('MATCH_FOUND').match_id as string };
+  };
+  const turn = (p: any) => (p.last('STATE_UPDATE').state.turn === 0 ? 'ana' : 'beto');
+  const pick = (id: string, who: string) => lobby.act(who, id, { type: 'pick', side: 'heads' });
+  const playOut = (a: any, id: string) => { while (a.last('STATE_UPDATE').phase === 'ACTIVE') pick(id, turn(a)); };
+  /** Time passes in silence, without heartbeats or ticks. */
+  const silence = (ms: number) => { now += ms; };
+  return { lobby, db, results, logs, enter, pass, silence, table, turn, pick, playOut, clock: () => now };
+}
+type Person = ReturnType<ReturnType<typeof bar>['enter']>;
+const phase = (p: Person) => p.last('STATE_UPDATE').phase;
+
+test('lobby: two friends play in a room, the Elo moves once and the rematch swaps who starts', () => {
+  const { lobby, db, table, playOut } = bar();
+  const { a, b, id } = table();
+  assert.deepEqual(b.last('MATCH_FOUND').opponent, { name: 'ana', elo: 1200, is_bot: false });
+  const starter = a.last('STATE_UPDATE').state.turn;
+  playOut(a, id);
+  const over = a.last('GAME_OVER');
+  assert.equal(over.reason, 'score');
+  assert.deepEqual([a, b].map((p) => p.last('GAME_OVER').elo.after).sort(), [1168, 1232]);
+  assert.equal(a.last('GAME_OVER').elo.after, over.winner === 0 ? 1232 : 1168);
+  lobby.rematch('ana', id, true);
+  assert.deepEqual([b.last('REMATCH_STATUS').accepted, b.last('REMATCH_STATUS').open], [[true, false], true]);
+  lobby.rematch('beto', id, true);
+  assert.notEqual(a.last('MATCH_FOUND').match_id, id);
+  assert.equal(a.last('STATE_UPDATE').state.turn, starter === 0 ? 1 : 0);
+  assert.equal(a.last('MATCH_FOUND').opponent.elo, b.last('GAME_OVER').elo.after);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM matches').get()!.n, 1);
+});
+
+test('lobby: the queue pairs two people at once, and offers a bot after 20 s without moving the Elo', () => {
+  const { lobby, db, enter, pass, clock, logs } = bar();
+  const a = enter('ana');
+  lobby.joinQueue('ana', 'coin');
+  assert.equal(a.last('QUEUE_STATUS').bot_at, clock() + 20_000);
+  const b = enter('beto');
+  lobby.joinQueue('beto', 'coin');
+  assert.equal(a.last('MATCH_FOUND').match_id, b.last('MATCH_FOUND').match_id);
+
+  const c = enter('caro');
+  lobby.joinQueue('caro', 'coin');
+  pass(19_000);
+  assert.equal(c.last('MATCH_FOUND'), undefined);
+  pass(1000);
+  const found = c.last('MATCH_FOUND');
+  assert.equal(found.opponent.is_bot, true);
+  for (let i = 0; i < 200 && !c.last('GAME_OVER'); i++) {
+    if (c.last('STATE_UPDATE').state.turn === 0) lobby.act('caro', found.match_id, { type: 'pick', side: 'tails' });
+    pass(1000);
+  }
+  assert.equal(c.last('GAME_OVER').reason, 'score');
+  assert.equal('elo' in c.last('GAME_OVER'), false);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM ratings').get()!.n, 0);
+  assert.equal(logs.filter((l) => l.bot).length, 1);
+  lobby.rematch('caro', found.match_id, true);
+  assert.equal(c.last('MATCH_FOUND').opponent.name, found.opponent.name);
+});
+
+test('lobby: leaving the queue or closing the tab cancels the wait', () => {
+  const { lobby, enter, pass } = bar();
+  const a = enter('ana');
+  lobby.joinQueue('ana', 'coin');
+  lobby.leaveQueue('ana');
+  assert.equal(a.last('QUEUE_STATUS').state, 'idle');
+  lobby.joinQueue('ana', 'coin');
+  a.out();
+  pass(30_000);
+  assert.deepEqual(lobby.sizes(), { players: 0, rooms: 0, tables: 0, queue: 0 });
+});
+
+test('lobby: whoever is in a hidden tab does not get a rival from the queue', () => {
+  const { lobby, enter, pass } = bar();
+  const a = enter('ana');
+  lobby.joinQueue('ana', 'coin');
+  a.awake = false;
+  pass(13_000);
+  const b = enter('beto');
+  lobby.joinQueue('beto', 'coin');
+  assert.equal(b.last('MATCH_FOUND'), undefined);
+  a.awake = true;
+  pass(1000);
+  assert.equal(b.last('MATCH_FOUND').opponent.name, 'ana');
+});
+
+test('lobby: sharing the link can hide or even cut the host, and the match waits', () => {
+  const { lobby, enter, pass } = bar();
+  const a = enter('ana');
+  lobby.createRoom('ana', 'coin');
+  const { code } = a.last('ROOM_STATE');
+  a.out();
+  pass(5 * 60_000);
+  const b = enter('beto');
+  lobby.joinRoom('beto', ` ${code.toLowerCase()} `);
+  assert.equal(phase(b), 'WAITING');
+  assert.equal(b.last('PLAYER_STATUS').status, 'offline');
+  const back = enter('ana');
+  assert.equal(back.last('MATCH_FOUND').opponent.name, 'beto');
+  assert.equal(phase(back), 'ACTIVE');
+  assert.equal(phase(b), 'ACTIVE');
+});
+
+test('lobby: a room lasts while its host is looking, and 10 minutes without them', () => {
+  const { lobby, enter, pass } = bar();
+  const a = enter('ana');
+  lobby.createRoom('ana', 'coin');
+  pass(15 * 60_000);
+  assert.equal(lobby.sizes().rooms, 1);
+  a.out();
+  pass(rules.roomTtlMs - 1000);
+  assert.equal(lobby.sizes().rooms, 1);
+  pass(1000);
+  assert.deepEqual(lobby.sizes(), { players: 0, rooms: 0, tables: 0, queue: 0 });
+});
+
+test('lobby: a third friend is told the room is full, and a wrong code does not exist', () => {
+  const { lobby, enter, table } = bar();
+  const { a } = table();
+  const c = enter('caro');
+  lobby.joinRoom('caro', 'ZZZZZ');
+  assert.equal(c.last('ERROR').code, 'ROOM_NOT_FOUND');
+  lobby.joinRoom('caro', a.last('ROOM_STATE').code);
+  assert.equal(c.last('ERROR').code, 'ROOM_FULL');
+  assert.equal(lobby.sizes().tables, 1);
+});
+
+test('lobby: a cut pauses, coming back restores everything and the grace period decides', () => {
+  const { table, pass, pick, turn, enter } = bar();
+  const { a, b, id } = table();
+  pick(id, turn(a));
+  const { state } = b.last('STATE_UPDATE');
+  b.out();
+  assert.equal(phase(a), 'PAUSED');
+  assert.deepEqual([a.last('PLAYER_STATUS').seat, a.last('PLAYER_STATUS').status], [1, 'offline']);
+  assert.ok(a.last('PLAYER_STATUS').grace_until);
+  pass(29_000);
+  const back = enter('beto');
+  // First the table, then what changes in it.
+  assert.deepEqual(back.got.slice(0, 3).map((m) => m.t), ['LOBBY_STATE', 'MATCH_FOUND', 'STATE_UPDATE']);
+  assert.deepEqual(back.last('STATE_UPDATE').state, state);
+  assert.equal(phase(a), 'ACTIVE');
+  back.out();
+  pass(30_000);
+  assert.deepEqual([a.last('GAME_OVER').winner, a.last('GAME_OVER').reason], [0, 'disconnect']);
+  // Coming back late still shows how it ended, and the rematch.
+  const late = enter('beto');
+  assert.equal(late.last('GAME_OVER').winner, 0);
+  assert.equal(late.last('REMATCH_STATUS').open, true);
+});
+
+test('lobby: a new connection replaces the old one without pausing the match', () => {
+  const { lobby, table, enter, logs } = bar();
+  const { a, b, id } = table();
+  const second = enter('beto');
+  assert.ok(b.last('REPLACED'));
+  assert.equal(second.last('MATCH_FOUND').match_id, id);
+  lobby.disconnect('beto', b.client);
+  assert.equal(phase(a), 'ACTIVE');
+  assert.ok(logs.some((l) => l.event === 'replaced' && l.match_id === id && l.seat === 1));
+});
+
+test('lobby: refuses other matches, other turns and cheating after the end', () => {
+  const { lobby, enter, table, pick, turn, playOut } = bar();
+  const { a, b, id } = table();
+  const c = enter('caro');
+  pick(id, 'caro');
+  assert.equal(c.last('ERROR').code, 'INVALID_ACTION');
+  const waiting = turn(a) === 'ana' ? b : a;
+  pick(id, waiting.id);
+  assert.equal(waiting.last('ERROR').code, 'NOT_YOUR_TURN');
+  const errors = () => b.got.filter((m) => m.t === 'ERROR').length;
+  const before = errors();
+  lobby.act('beto', id, { type: 'pick', side: 'heads', score: [0, 3] });
+  lobby.rematch('beto', id, true);
+  lobby.joinQueue('beto', 'coin');
+  lobby.createRoom('beto', 'coin');
+  assert.equal(errors(), before + 4);
+  assert.equal(lobby.canRename('beto'), false);
+  playOut(a, id);
+  const { score } = b.last('STATE_UPDATE').state;
+  pick(id, 'ana');
+  pick(id, 'beto');
+  assert.deepEqual(b.last('STATE_UPDATE').state.score, score);
+  assert.equal(lobby.canRename('beto'), true);
+});
+
+test('lobby: games that are not ready cannot be chosen', () => {
+  const { lobby, enter } = bar();
+  const a = enter('ana');
+  lobby.joinQueue('ana', 'pool');
+  assert.equal(a.last('ERROR').code, 'INVALID_ACTION');
+});
+
+test('lobby: leaving gives the win to the rival and closes the rematch', () => {
+  const { lobby, table, pick, turn } = bar();
+  const { a, b, id } = table();
+  pick(id, turn(a));
+  lobby.leaveMatch('ana', id);
+  assert.deepEqual([b.last('GAME_OVER').winner, b.last('GAME_OVER').reason], [1, 'left']);
+  assert.equal(b.last('REMATCH_STATUS').open, false);
+  assert.equal(a.last('GAME_OVER').winner, 1);
+  lobby.rematch('beto', id, true);
+  assert.equal(b.last('ERROR').code, 'INVALID_ACTION');
+});
+
+test('lobby: going somewhere else, saying no or letting time pass turns the rematch down', () => {
+  for (const decline of ['queue', 'no', 'time']) {
+    const { lobby, table, playOut, pass } = bar();
+    const { a, b, id } = table();
+    playOut(a, id);
+    if (decline === 'queue') lobby.joinQueue('ana', 'coin');
+    if (decline === 'no') lobby.rematch('ana', id, false);
+    if (decline === 'time') pass(rules.rematchMs);
+    assert.equal(b.last('REMATCH_STATUS').open, false, decline);
+    assert.equal(lobby.sizes().tables, 0, decline);
+    assert.equal(lobby.sizes().rooms, 0, decline);
+    lobby.createRoom('beto', 'coin');
+    assert.ok(b.last('ROOM_STATE'), decline);
+  }
+});
+
+test('lobby: a restart voids the matches and nobody loses Elo', () => {
+  const { lobby, db, table, pick, turn } = bar();
+  const { a, id } = table();
+  pick(id, turn(a));
+  lobby.close();
+  assert.deepEqual([a.last('GAME_OVER').reason, 'winner' in a.last('GAME_OVER'), 'elo' in a.last('GAME_OVER')], ['restart', false, false]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM ratings').get()!.n, 0);
+});
+
+test('lobby: if the result cannot be saved, the players still see how it ended', (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { table, playOut, logs } = bar({ failingSave: true });
+  const { a, id } = table();
+  playOut(a, id);
+  assert.equal(a.last('GAME_OVER').reason, 'score');
+  assert.ok(logs.some((l) => l.event === 'internal_error' && l.match_id === id));
+});
+
+test('lobby: the counters show who plays and who waits, once per second at most', () => {
+  const { lobby, enter, table, pass, silence } = bar();
+  table();
+  const c = enter('caro');
+  lobby.joinQueue('caro', 'coin');
+  pass(2000);
+  assert.deepEqual(c.last('LOBBY_STATE').tables[0], { game: 'coin', playing: 2, queued: 1 });
+  const before = c.got.length;
+  pass(5000);
+  assert.equal(c.got.length, before);
+  const sent = () => c.got.filter((m) => m.t === 'LOBBY_STATE').length;
+  const start = sent();
+  for (let i = 0; i < 20; i++) {
+    if (i % 2) lobby.joinQueue('caro', 'coin'); else lobby.leaveQueue('caro');
+    silence(100);
+    lobby.tick();
+  }
+  assert.ok(sent() - start >= 1 && sent() - start <= 2, `${sent() - start} in 2 s`);
+});
+
+test('lobby: nothing is left behind when everybody goes away', () => {
+  const { lobby, table, enter, pass } = bar();
+  const { a, b } = table();
+  const c = enter('caro');
+  lobby.createRoom('caro', 'coin');
+  for (const p of [a, b, c]) p.out();
+  pass(rules.roomTtlMs + rules.rematchMs + 60_000);
+  assert.deepEqual(lobby.sizes(), { players: 0, rooms: 0, tables: 0, queue: 0 });
+});
+
+test('results: saving the same match twice moves the Elo only once', () => {
+  const db = openDatabase(':memory:');
+  db.exec("INSERT INTO users VALUES ('a', 'a', 1), ('b', 'b', 1)");
+  const results = createResults(db);
+  const match = { id: 'm', game: 'coin', reason: 'score', winner: 0 as const, startedAt: 1, endedAt: 2, players: [{ userId: 'a', rtt: 40 }, { userId: 'b', rtt: null }] as [any, any] };
+  assert.deepEqual(results.save(match), [{ before: 1200, after: 1232 }, { before: 1200, after: 1168 }]);
+  assert.equal(results.save(match), null);
+  assert.deepEqual({ ...results.rating('a', 'coin') }, { elo: 1232, gamesPlayed: 1 });
+  assert.deepEqual({ ...results.rating('a', 'pool') }, { elo: 1200, gamesPlayed: 0 });
+});
+
+test('lobby: whoever arrives late sees the right counters', () => {
+  const { lobby, enter, pass } = bar();
+  enter('ana');
+  pass(2000);
+  lobby.joinQueue('ana', 'coin');
+  const late = enter('nico');
+  assert.equal(late.last('LOBBY_STATE').tables[0].queued, 1);
+  lobby.leaveQueue('ana');
+  pass(2000);
+  assert.equal(late.last('LOBBY_STATE').tables[0].queued, 0);
+});
+
+test('lobby: a host who has been silent for a few seconds has to show up before the match starts', () => {
+  const { lobby, enter, silence } = bar();
+  const a = enter('ana');
+  lobby.createRoom('ana', 'coin');
+  silence(4000);
+  const b = enter('beto');
+  lobby.joinRoom('beto', a.last('ROOM_STATE').code);
+  assert.equal(phase(b), 'WAITING');
+  assert.equal(b.last('PLAYER_STATUS').status, 'hidden');
+  // The client answers MATCH_FOUND with a heartbeat, if it is running.
+  lobby.seen('ana');
+  assert.equal(phase(b), 'ACTIVE');
+  assert.equal(b.last('PLAYER_STATUS').status, 'online');
+});
+
+test('lobby: a guest who opened the link and left does not block the room', () => {
+  const { lobby, enter, pass, logs } = bar();
+  const a = enter('ana');
+  lobby.createRoom('ana', 'coin');
+  const { code } = a.last('ROOM_STATE');
+  a.out();
+  const first = enter('beto');
+  lobby.joinRoom('beto', code);
+  first.out();
+  const second = enter('beto2');
+  lobby.joinRoom('beto2', code);
+  assert.equal(second.last('ERROR'), undefined);
+  const back = enter('ana');
+  assert.equal(back.last('MATCH_FOUND').opponent.name, 'beto2');
+  assert.equal(phase(back), 'ACTIVE');
+  assert.ok(logs.some((l) => l.reason === 'guest_replaced'));
+  // Once it started, nobody can take a chair.
+  second.out();
+  const third = enter('caro');
+  lobby.joinRoom('caro', code);
+  assert.equal(third.last('ERROR').code, 'ROOM_FULL');
+  pass(rules.roomTtlMs);
+  assert.equal(lobby.sizes().rooms, 0);
+});
+
+test('lobby: if the Elo cannot be read, people still get to play', () => {
+  const { lobby, results, enter, pass, logs } = bar();
+  const a = enter('ana');
+  lobby.joinQueue('ana', 'coin');
+  results.rating = () => { throw new Error('disk error'); };
+  pass(20_000);
+  assert.equal(a.last('MATCH_FOUND').opponent.is_bot, true);
+  assert.ok(logs.some((l) => l.event === 'internal_error'));
+});
+
+test('lobby: after the end, each one knows if the rival is still there', () => {
+  const { lobby, table, playOut, enter } = bar();
+  const { a, b, id } = table();
+  playOut(a, id);
+  lobby.rematch('ana', id, true);
+  a.out();
+  assert.equal(b.last('PLAYER_STATUS').status, 'offline');
+  assert.deepEqual(b.last('REMATCH_STATUS').accepted, [false, false]);
+  b.out();
+  const ana = enter('ana');
+  assert.equal(ana.last('PLAYER_STATUS').status, 'offline');
+  const beto = enter('beto');
+  assert.equal(ana.last('PLAYER_STATUS').status, 'online');
+  assert.equal(beto.last('PLAYER_STATUS'), undefined);
+});
+
+test('lobby: whoever missed the end is told when they come back, once', () => {
+  const { lobby, table, pick, turn, enter, pass } = bar();
+  const { a, b, id } = table();
+  pick(id, turn(a));
+  b.out();
+  lobby.leaveMatch('ana', id);
+  assert.equal(lobby.placeOf('beto'), 'hub');
+  const back = enter('beto');
+  assert.deepEqual([back.last('GAME_OVER').winner, back.last('GAME_OVER').reason], [1, 'left']);
+  back.out();
+  assert.equal(enter('beto').last('GAME_OVER'), undefined);
+  pass(rules.roomTtlMs);
+  assert.equal(lobby.sizes().tables, 0);
+});
+
+test('lobby: the end nobody comes back to see is forgotten', () => {
+  const { lobby, table, pick, turn, pass } = bar();
+  const { a, b, id } = table();
+  pick(id, turn(a));
+  b.out();
+  lobby.leaveMatch('ana', id);
+  a.out();
+  pass(rules.roomTtlMs + 1000);
+  assert.equal(lobby.sizes().players, 0);
+});
+
+test('lobby: says where each player is, so a page that comes back knows what to show', () => {
+  const { lobby, enter, table } = bar();
+  table();
+  enter('caro');
+  assert.deepEqual([lobby.placeOf('ana'), lobby.placeOf('caro'), lobby.placeOf('nobody')], ['match', 'hub', 'hub']);
+  lobby.joinQueue('caro', 'coin');
+  assert.equal(lobby.placeOf('caro'), 'queue');
+  lobby.createRoom('caro', 'coin');
+  assert.equal(lobby.placeOf('caro'), 'room');
+});

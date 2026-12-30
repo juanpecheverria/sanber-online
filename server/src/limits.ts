@@ -43,7 +43,7 @@ export function groupIp(address: string): string {
 
 export class IpGuard {
   #rules: typeof SETTINGS.limits.ip;
-  #byIp = new Map<string, { open: number; connects: RateLimiter }>();
+  #byIp = new Map<string, { open: number; connects: RateLimiter; reports: RateLimiter }>();
   constructor(rules = SETTINGS.limits.ip) { this.#rules = rules; }
 
   get size(): number { return this.#byIp.size; }
@@ -51,7 +51,7 @@ export class IpGuard {
   /** If it returns true, call `leave` when the connection closes. */
   enter(ip: string, now: number): boolean {
     let entry = this.#byIp.get(ip);
-    if (!entry) this.#byIp.set(ip, entry = { open: 0, connects: new RateLimiter(this.#rules.connects) });
+    if (!entry) this.#byIp.set(ip, entry = { open: 0, connects: new RateLimiter(this.#rules.connects), reports: new RateLimiter(this.#rules.reports) });
     if (entry.open >= this.#rules.maxOpen || !entry.connects.allow(now)) return false;
     entry.open++;
     return true;
@@ -60,6 +60,8 @@ export class IpGuard {
     const entry = this.#byIp.get(ip);
     if (entry) entry.open--;
   }
+  /** What browsers write in the log. By address, because reconnecting resets the limits of a connection. */
+  canReport(ip: string, now: number): boolean { return this.#byIp.get(ip)?.reports.allow(now) ?? false; }
   /** Forgets addresses that are gone, so the list does not grow forever. */
   sweep(now: number): void {
     for (const [ip, entry] of this.#byIp) if (entry.open === 0 && entry.connects.idle(now)) this.#byIp.delete(ip);

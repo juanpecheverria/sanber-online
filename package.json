@@ -19,9 +19,13 @@
     "test:contract": "node --test server/test/contract.test.ts && npm run test:godot",
     "test:godot": "node tools/test-godot.mjs",
     "test:e2e": "npm run build:debug && npm run build && playwright test",
+    "test:badnet": "node server/test/badnet.ts",
     "test:docker": "node tools/test-docker.mjs",
     "measure": "npm run build && node tools/measure.mjs",
+    "logs": "node --env-file-if-exists=.env tools/logs.mjs",
     "verify": "node tools/verify.mjs",
+    "verify:full": "node tools/verify-full.mjs",
+    "shots": "node tools/shots.mjs",
     "spike:pingpong": "node tools/spikes/pingpong.mjs"
   },
   "dependencies": {
