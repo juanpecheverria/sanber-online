@@ -29,7 +29,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   ROOM_NOT_FOUND: 'Esa sala no existe o ya se cerró',
   ROOM_FULL: 'La sala está llena',
   NAME_INVALID: 'Ese nombre no se puede usar: de 3 a 16 letras o números',
-  REPLACED: 'Abriste el juego en otro lado',
+  REPLACED: 'Abriste el juego en otro lado. Recargá para seguir acá',
   SERVER_RESTARTING: 'El servidor se está reiniciando',
   INTERNAL: 'Algo falló en el servidor',
 };

@@ -9,14 +9,20 @@ script = ExtResource("1")
 [node name="Net" type="Node" parent="."]
 script = ExtResource("2")
 
-[node name="Status" type="Label" parent="."]
-offset_top = 160.0
+[node name="Notice" type="Label" parent="."]
+offset_top = 312.0
 offset_right = 640.0
-offset_bottom = 190.0
+offset_bottom = 334.0
+theme_override_colors/font_color = Color(0.95, 0.72, 0.29, 1)
+theme_override_font_sizes/font_size = 14
 horizontal_alignment = 1
+vertical_alignment = 1
+clip_text = true
 
 [node name="Build" type="Label" parent="."]
 offset_left = 8.0
 offset_top = 332.0
 offset_right = 320.0
 offset_bottom = 356.0
+theme_override_colors/font_color = Color(0.6, 0.58, 0.66, 1)
+theme_override_font_sizes/font_size = 12

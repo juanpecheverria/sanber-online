@@ -133,6 +133,8 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
     log('phase', { match_id: table.id, status: 'ABORTED', reason: 'guest_replaced' });
     tables.delete(table);
     guest.place = null;
+    // They may be back later, and would wait forever for a match that is no longer theirs.
+    guest.client?.send('GAME_OVER', { match_id: table.id, reason: 'seat_taken' });
     forget(guest);
     return true;
   }

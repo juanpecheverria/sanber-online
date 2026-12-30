@@ -377,6 +377,22 @@ test('lobby: a guest who opened the link and left does not block the room', () =
   assert.equal(lobby.sizes().rooms, 0);
 });
 
+test('lobby: a hidden guest who loses the chair is told, instead of waiting forever', () => {
+  const { lobby, enter, pass } = bar();
+  const a = enter('ana');
+  lobby.createRoom('ana', 'coin');
+  const { code } = a.last('ROOM_STATE');
+  a.out();
+  const first = enter('beto');
+  lobby.joinRoom('beto', code);
+  const { match_id } = first.last('MATCH_FOUND');
+  first.awake = false;
+  pass(rules.hiddenAfterMs + 1000);
+  enter('caro');
+  lobby.joinRoom('caro', code);
+  assert.deepEqual(first.last('GAME_OVER'), { t: 'GAME_OVER', match_id, reason: 'seat_taken' });
+});
+
 test('lobby: if the Elo cannot be read, people still get to play', () => {
   const { lobby, results, enter, pass, logs } = bar();
   const a = enter('ana');

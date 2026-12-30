@@ -4,14 +4,42 @@ extends SceneTree
 
 const SIZE := Vector2i(640, 360)
 const GAP := 8
-const COLUMNS := 2
+const COLUMNS := 3
 
-## Name, and the server examples (from /protocol/examples) that lead to that state.
+## Time of the server examples, so every countdown is the same in each run.
+const NOW := 5000
+
+const MATCH := ["welcome", "match_found"]
+const PLAYING := MATCH + ["state_update"]
+const ENDED := PLAYING + [["game_over", {}]]
+
+## Name, and what leads to that state, in order:
+## a server example (from /protocol/examples), one with changes as [name, changes], ms that go by, or "lost" for a cut.
 const SHOTS := [
 	["connecting", []],
-	["connected", ["welcome", "heartbeat"]],
+	["hub", ["welcome", "lobby_state"]],
+	["hub_notice", ["welcome", "lobby_state", ["error", {"code": "ROOM_NOT_FOUND", "message": "Esa sala no existe o ya se cerró", "fatal": false}]]],
+	["room", ["welcome", "room_state"]],
+	["queue", ["welcome", "queue_status", 6000]],
+	["match_waiting", MATCH + [["player_status", {"status": "hidden"}], 2000]],
+	["match_my_turn", PLAYING + [["state_update", {"state": {"turn": 0, "score": [1, 0], "turn_ends_at": 15000}, "events": []}], 2000]],
+	["match_flipping", PLAYING + [300]],
+	["match_rival_turn", PLAYING + [2000]],
+	["match_rival_cut", PLAYING + [["state_update", {"phase": "PAUSED"}], "player_status", 4000]],
+	["match_i_was_cut", PLAYING + ["lost", 2000]],
+	["match_won", ENDED + [["rematch_status", {"accepted": [false, true]}], 2000]],
+	["match_lost_asked", PLAYING + [["game_over", {"winner": 1, "elo": {"before": 1200, "after": 1168}}], "rematch_status", 2000]],
+	["match_left", PLAYING + [["game_over", {"reason": "left"}], ["rematch_status", {"open": false}], 2000]],
 	["old_version", ["error"]],
 ]
+
+var _now := NOW
+
+
+## Swallows what the game says.
+class DeafSocket:
+	func connect_to_url(_url: String) -> int: return OK
+	func send_text(_raw: String) -> void: pass
 
 
 func _initialize() -> void:
@@ -36,26 +64,41 @@ func _run() -> void:
 	quit()
 
 
-func _draw_state(messages: Array) -> Image:
+func _draw_state(steps: Array) -> Image:
+	_now = NOW
 	var game: Node = load("res://scenes/main.tscn").instantiate()
 	var net: Net = game.get_node("Net")
+	game.clock = func() -> int: return _now
+	net.clock = game.clock
+	net.open_socket = func() -> Object: return DeafSocket.new()
 	root.add_child(game)
 	# Messages come from the examples, never from a server that happens to be running.
 	net.set_process(false)
-	for name: String in messages:
-		var path := ProjectSettings.globalize_path("res://").path_join("../protocol/examples/server.%s.json" % name)
-		var message := Protocol.decode(FileAccess.get_file_as_string(path))
-		if message.is_empty():
-			push_error("Invalid example: %s" % name)
-		net._receive(message)
-		if name == "error":
-			net.closed.emit()
+	for step: Variant in steps:
+		if step is int:
+			_now += step
+		elif step is String and step == "lost":
+			net.lost.emit()
+		elif step is Array:
+			net._receive(_example(step[0], step[1]))
+		else:
+			net._receive(_example(step, {}))
 	for i in 3:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	game.free()
 	return image
+
+
+func _example(name: String, changes: Dictionary) -> Dictionary:
+	var path := ProjectSettings.globalize_path("res://").path_join("../protocol/examples/server.%s.json" % name)
+	var message := Protocol.decode(FileAccess.get_file_as_string(path))
+	if message.is_empty():
+		push_error("Invalid example: %s" % name)
+		return {}
+	message["d"].merge(changes, true)
+	return message
 
 
 func _sheet(images: Array[Image]) -> Image:

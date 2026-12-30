@@ -18,6 +18,13 @@
   .notice.on { display: grid; }
   button { font: inherit; color: #0b0e24; background: #f2b84b; border: 0; padding: 12px 20px; }
   body[data-state="ready"] #sky { opacity: 0; pointer-events: none; }
+  /* Not fully opaque on purpose: behind an opaque element, Chromium leaves a hole in the canvas, and in the wrong place. */
+  #share, #link { opacity: .99; }
+  #share { position: fixed; z-index: 1; padding: 0 8px; display: none; }
+  #link { position: fixed; z-index: 1; display: none; font: inherit; text-align: center; box-sizing: border-box; border: 0; }
+  #ask input { font: inherit; padding: 10px; width: min(260px, 70vw); text-align: center; }
+  #ask form { display: grid; gap: 16px; justify-items: center; }
+  #ask button[type=button] { background: #4a2c22; color: #f4ecd8; }
   @media (orientation: portrait) and (pointer: coarse) { #rotate { display: grid; } }
   @media (prefers-reduced-motion: reduce) { #sky { transition: none; } }
 </style>
@@ -29,6 +36,13 @@ $GODOT_HEAD_INCLUDE
   <canvas id="stars" width="640" height="360"></canvas>
   <div id="progress"><p id="label">Abriendo el bar...</p><i id="bar"></i></div>
 </div>
+<button id="share"></button>
+<input id="link" readonly aria-label="Link de la sala">
+<div id="ask" class="notice"><form>
+  <label for="answer"></label>
+  <input id="answer" autocomplete="off" autocapitalize="words" spellcheck="false">
+  <div><button type="submit">Aceptar</button> <button type="button">Cancelar</button></div>
+</form></div>
 <div id="rotate" class="notice"><p>Girá el teléfono para jugar</p></div>
 <div id="problem" class="notice" role="alert"><p id="reason"></p><button onclick="location.reload()">Recargar</button></div>
 <script>
@@ -44,6 +58,67 @@ $GODOT_HEAD_INCLUDE
     document.getElementById('reason').textContent = text;
     document.getElementById('problem').classList.add('on');
   };
+  // Who the player is. On this same PC each tab is another guest, to test with two; elsewhere the browser remembers.
+  window.barToken = (() => {
+    const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+    const storage = () => (local ? sessionStorage : localStorage);
+    // Some browsers block the storage: the game still works, but forgets the guest on reload.
+    return {
+      read: () => { try { return storage().getItem('bar_token') ?? ''; } catch { return ''; } },
+      save: (token) => { try { storage().setItem('bar_token', token); } catch {} },
+    };
+  })();
+  // What the game asks of the page: the invitation link, sharing and typing.
+  window.barPage = (() => {
+    const get = (id) => document.getElementById(id);
+    const shareButton = get('share'), linkBox = get('link'), ask = get('ask'), answer = get('answer');
+    const SHARE = 'Compartir el link';
+    let link = '', done = null, restore = 0;
+    const say = (text) => {
+      shareButton.textContent = text;
+      clearTimeout(restore);
+      restore = setTimeout(() => { shareButton.textContent = SHARE; }, 2000);
+    };
+    // Nothing may be awaited before sharing or copying: Safari would refuse.
+    shareButton.onclick = () => {
+      const copy = () => (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(() => say('¡Link copiado!'), () => {
+        // Last resort: the link in sight, to copy it by hand.
+        shareButton.style.display = 'none';
+        linkBox.value = link;
+        linkBox.style.display = 'block';
+        linkBox.select();
+      });
+      const phone = matchMedia('(pointer: coarse)').matches;
+      if (!phone || !navigator.share) return copy();
+      navigator.share({ title: 'El Bar 8-bit', text: 'Te espero en el San Bernardo', url: link }).catch((e) => { if (e.name !== 'AbortError') copy(); });
+    };
+    const close = () => { ask.classList.remove('on'); answer.blur(); done = null; get('canvas').focus(); };
+    ask.querySelector('form').onsubmit = (e) => {
+      e.preventDefault();
+      const text = answer.value.trim(), tell = done;
+      close();
+      if (text && tell) tell(text);
+    };
+    ask.querySelector('[type=button]').onclick = close;
+    ask.onkeydown = (e) => { if (e.key === 'Escape') close(); };
+    return {
+      invite: () => (new URLSearchParams(location.search).get('sala') ?? '').trim().toUpperCase().slice(0, 16),
+      clearInvite: () => { if (location.search) history.replaceState(null, '', location.pathname); },
+      ask: (title, value, max, callback) => {
+        ask.querySelector('label').textContent = title;
+        answer.value = value; answer.maxLength = max; done = callback;
+        ask.classList.add('on');
+        answer.focus(); answer.select();
+      },
+      share: (code, x, y, width, height) => {
+        const next = code && `${location.origin}/?sala=${code}`;
+        if (next !== link) { link = next; linkBox.style.display = 'none'; shareButton.textContent = SHARE; shareButton.style.display = code ? 'block' : 'none'; }
+        else if (code && linkBox.style.display !== 'block') shareButton.style.display = 'block';
+        for (const el of [shareButton, linkBox]) Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px`, fontSize: `${Math.max(16, height * 0.32)}px` });
+      },
+      stop: fail,
+    };
+  })();
   // Registered before the engine, whose own handler shows a browser alert.
   document.getElementById('canvas').addEventListener('webglcontextlost', (e) => {
     e.preventDefault(); e.stopImmediatePropagation();
