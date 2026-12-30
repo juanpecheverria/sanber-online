@@ -154,7 +154,7 @@ func test_with_the_mouse_you_aim_pull_back_and_let_go() -> void:
 	_mouse(back, false)
 	var shots := _actions("shot")
 	assert_eq(shots.size(), 1)
-	assert_almost_eq(shots[0]["power"], 0.5, 0.001)
+	assert_almost_eq(shots[0]["power"], 0.354, 0.001, "half the way is a soft shot")
 	assert_almost_eq(shots[0]["angle"], Vector2(200, 100).angle(), 0.0001)
 	assert_false(screen._can_play, "not twice while the server answers")
 	_wait(PoolScreen.ANSWER_MS)
@@ -367,6 +367,7 @@ func test_with_a_finger_you_turn_the_aim_and_pull_the_bar() -> void:
 	_finger(low + Vector2(0, 60))
 	_finger(low + Vector2(0, 60), false)
 	assert_eq(_actions("shot").size(), 1)
+	assert_eq(_actions("shot")[0]["power"], 1.0, "all the way is still full power")
 
 
 func test_the_mouse_made_up_from_a_finger_is_ignored() -> void:

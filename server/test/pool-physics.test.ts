@@ -236,7 +236,8 @@ function afterHit(power: number, up: number): number {
 }
 
 test('physics: above the centre follows, below comes back, and a firm hit in the centre stops', () => {
-  for (const power of [0.3, 0.5]) {
+  // In m/s, so it checks the same hits whatever the full power is.
+  for (const power of [2.1, 3.5].map((speed) => speed / table.maxSpeed)) {
     assert.ok(afterHit(power, 0.4) > 0.08, `follow ${afterHit(power, 0.4)}`);
     assert.ok(afterHit(power, -0.4) < -0.08, `draw ${afterHit(power, -0.4)}`);
     assert.ok(Math.abs(afterHit(power, 0)) < 0.06, `stop ${afterHit(power, 0)}`);

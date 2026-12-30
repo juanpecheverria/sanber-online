@@ -24,6 +24,8 @@ const TOP := 32.0
 ## How far to pull for full power, and how much is still zero.
 const PULL := 120.0
 const DEAD := 5.0
+## Most shots are soft, so the first half of the way is for them: half of it is about a third of the power.
+const POWER_CURVE := 1.5
 const MOUSE_REACH := 12.0
 const FINGER_REACH := 26.0
 ## A finger that moves less than this is a tap.
@@ -44,6 +46,7 @@ const STRIPE_CAP := 1.0
 
 const CLOTH := Color("2f7d4f")
 const CUSHION := Color("245f3d")
+const SHADOW := Color(0, 0, 0, 0.3)
 const HOLE := Color("0c0a10")
 const STICK := Color("d9a866")
 const BAD := Color("d9483b")
@@ -65,6 +68,7 @@ var _mouse: Variant = null
 var _angle := 0.0
 var _turned_from := 0.0
 var _moved := false
+## How far it was pulled, from 0 to 1.
 var _power := 0.0
 ## The cue ball where the player just left it, until the server answers.
 var _cue_ball := Vector2.ZERO
@@ -358,7 +362,7 @@ func _release(at: Vector2) -> void:
 				_shot_on = _table.state
 				_shot_at = _now
 				_can_play = false
-				_act({"type": "shot", "angle": _angle, "power": _power, "spin": {"x": _spin.x, "y": _spin.y}})
+				_act({"type": "shot", "angle": _angle, "power": pow(_power, POWER_CURVE), "spin": {"x": _spin.x, "y": _spin.y}})
 			_power = 0.0
 		Grab.CUE_BALL:
 			if PoolTable.is_free(_balls, _cue_ball):
@@ -425,6 +429,9 @@ func _draw() -> void:
 	_draw_left()
 	if _can_play and _grab != Grab.CUE_BALL:
 		_draw_aim()
+	for ball: Variant in _balls:
+		if ball != null:
+			draw_circle(_on_screen(ball) + Vector2(2, 3), BALL, SHADOW)
 	for id in _balls.size():
 		if _balls[id] != null:
 			_draw_ball(_on_screen(_balls[id]), id, BALL, _turned[id])

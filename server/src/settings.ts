@@ -25,9 +25,9 @@ export const SETTINGS = {
       corner: { mouth: 0.085, radius: 0.055 },
       side: { mouth: 0.065, radius: 0.05, depth: 0.025 },
       /** Of the cue ball at full power. */
-      maxSpeed: 7,
+      maxSpeed: 5,
       slideFriction: 0.2,
-      rollFriction: 0.01,
+      rollFriction: 0.013,
       /** Side spin lost to the cloth, in rad/s each second. */
       spinLoss: 10,
       ballBounce: 0.94,
