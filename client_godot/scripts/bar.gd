@@ -5,6 +5,8 @@ const NOTICE_MS := 7000
 const FLIP_MS := 900
 ## A slower answer was waiting in a hidden tab, and says nothing about the clock.
 const MAX_RTT_MS := 3000
+## A shot read this late was waiting in a hidden tab, and is not played from the start.
+const LATE_MS := 1000
 
 
 class Table:
@@ -25,6 +27,12 @@ class Table:
 	var grace_until := 0
 	var flip := {}
 	var flip_at := -FLIP_MS
+	## Pool: the last shot, when it started and the state it came from. The new state already has its result.
+	var shot := {}
+	var shot_at := 0
+	var before := {}
+	## The last foul, until the next shot.
+	var foul := {}
 	## The GAME_OVER data, or empty.
 	var over := {}
 	var accepted: Array = [false, false]
@@ -33,13 +41,29 @@ class Table:
 	func is_flipping(now: int) -> bool:
 		return now - flip_at < FLIP_MS
 
+	func is_rolling(now: int) -> bool:
+		return not shot.is_empty() and now - shot_at < int(shot["duration_ms"])
+
+	## What the player may see: the state, once the balls stop.
+	func shown(now: int) -> Dictionary:
+		return before if is_rolling(now) else state
+
+	func match_now(now: int) -> int:
+		return match_time + (now - updated_at if phase == "ACTIVE" else 0)
+
+	## In pool the turn starts when the balls stop.
+	func has_turn_started(now: int) -> bool:
+		return match_now(now) >= int(state.get("turn_starts_at", 0))
+
+	func can_play(now: int) -> bool:
+		return is_my_turn() and over.is_empty() and not is_rolling(now) and has_turn_started(now)
+
 	func is_my_turn() -> bool:
 		return phase == "ACTIVE" and int(state.get("turn", -1)) == seat
 
 	## Of the turn. The clock stops when the match does.
 	func ms_left(now: int) -> int:
-		var played := match_time + (now - updated_at if phase == "ACTIVE" else 0)
-		return maxi(0, int(state.get("turn_ends_at", 0)) - played)
+		return maxi(0, int(state.get("turn_ends_at", 0)) - match_now(now))
 
 	## While the coin is in the air, the score does not give away the result.
 	func score_of(who: int, now: int) -> int:
@@ -187,10 +211,15 @@ func _sit(data: Dictionary, now: int) -> void:
 	if known:
 		table.flip = known.flip
 		table.flip_at = known.flip_at
+		table.shot = known.shot
+		table.shot_at = known.shot_at
+		table.before = known.before
+		table.foul = known.foul
 
 
 func _update(data: Dictionary, now: int) -> void:
 	table.phase = data["phase"]
+	var old := table.state
 	table.state = data["state"]
 	table.match_time = int(data["match_time"])
 	# A hidden tab reads it late, but the turn was already running.
@@ -199,6 +228,13 @@ func _update(data: Dictionary, now: int) -> void:
 		if event.get("type") == "flip":
 			table.flip = event
 			table.flip_at = now
+		elif event.get("type") == "shot":
+			table.shot = event
+			table.shot_at = now if now - table.updated_at < LATE_MS else table.updated_at
+			table.before = old
+			table.foul = {}
+		elif event.get("type") == "foul":
+			table.foul = event
 		elif event.get("type") == "timeout":
 			table.flip = {}
 			table.flip_at = now - FLIP_MS

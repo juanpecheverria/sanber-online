@@ -265,7 +265,7 @@ function playMatch(seed: number) {
       continue;
     }
     if (view.ball_in_hand) match.act(view.turn, { type: 'place_cue', x: next() * L, y: next() * W }, now);
-    const action = mode.bot(match.viewFor(view.turn), view.turn, next());
+    const action = mode.bot(match.viewFor(view.turn), view.turn, next(), now);
     assert.deepEqual(match.act(view.turn, action, now), { ok: true }, `seed ${seed}`);
     assert.ok(++shots < 1000, `seed ${seed}: the match never ends`);
   }

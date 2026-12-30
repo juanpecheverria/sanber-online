@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { ErrorCode, ServerData, ServerMessage } from '../../protocol/src/index.ts';
 import { coinMode } from './game/coin.ts';
 import { other, type GameEvent, type GameMode, type Seat } from './game/mode.ts';
+import { poolMode } from './game/pool.ts';
 import type { Log, LogData } from './log.ts';
 import { Match, type MatchEvent } from './match.ts';
 import type { Count } from './metrics.ts';
@@ -58,7 +59,7 @@ export interface LobbyOptions {
 }
 
 /** Rooms, queue, matches and rematches. It does not know which game is played, nor about sockets. */
-export function createLobby({ results, log, count = () => {}, now = Date.now, modes = { coin: coinMode() }, rules = SETTINGS.lobby }: LobbyOptions) {
+export function createLobby({ results, log, count = () => {}, now = Date.now, modes = { coin: coinMode(), pool: poolMode() }, rules = SETTINGS.lobby }: LobbyOptions) {
   const players = new Map<string, Player>();
   const rooms = new Map<string, Room>();
   const tables = new Set<Table>();
@@ -271,7 +272,7 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
   function playBot(table: Table, at: number): void {
     const seat = table.chairs[0].player ? 1 : 0;
     if (table.chairs[seat].player) return;
-    const action = table.match.phase === 'ACTIVE' ? table.mode.bot(table.match.viewFor(seat), seat, Math.random()) : null;
+    const action = table.match.phase === 'ACTIVE' ? table.mode.bot(table.match.viewFor(seat), seat, Math.random(), table.match.matchTime(at)) : null;
     if (action === null) table.botActsAt = null;
     else if (table.botActsAt === null) table.botActsAt = at + randomInt(rules.botDelayMs.min, rules.botDelayMs.max + 1);
     else if (at >= table.botActsAt) {

@@ -33,9 +33,9 @@ var _test_state := {"status": "connecting", "rtt": -1, "view": [0, 0]}
 func _ready() -> void:
 	_center_game()
 	var waiting := WaitScreen.new()
-	_screens = {"hub": HubScreen.new(), "match": MatchScreen.new(), "connecting": waiting, "joining": waiting, "room": waiting, "queue": waiting, "intro": _intro}
+	_screens = {"hub": HubScreen.new(), "match": MatchScreen.new(), "pool": PoolScreen.new(), "connecting": waiting, "joining": waiting, "room": waiting, "queue": waiting, "intro": _intro}
 	# Each one goes behind the previous, so the intro covers them all.
-	for screen: Screen in [_intro, _screens["hub"], _screens["match"], waiting]:
+	for screen: Screen in [_intro, _screens["hub"], _screens["match"], _screens["pool"], waiting]:
 		screen.asked.connect(_on_asked)
 		add_child(screen)
 		move_child(screen, 0)
@@ -91,13 +91,17 @@ func _screen_name() -> String:
 	return bar.screen() if _intro.is_done() else "intro"
 
 
+func _current() -> Screen:
+	return _screens["pool"] if bar.table and bar.table.game == "pool" else _screens[bar.screen()]
+
+
 func _process(_delta: float) -> void:
 	# With whole scales, Godot does not tell when only the window changes.
 	if get_window().size != _window_size:
 		_center_game()
 	var now: int = clock.call()
 	_intro.refresh(bar, now)
-	var current: Screen = _screens[bar.screen()]
+	var current := _current()
 	var inside := _intro.is_done() or _intro.is_opening()
 	for screen: Screen in _screens.values():
 		screen.visible = inside and screen == current
@@ -227,12 +231,13 @@ func _publish() -> void:
 	if not OS.is_debug_build() or not OS.has_feature("web"):
 		return
 	var buttons := {}
-	for button: Button in _screens[_screen_name()].find_children("*", "Button", true, false):
+	var current := _current() if _intro.is_done() else _intro
+	for button: Button in current.find_children("*", "Button", true, false):
 		if button.visible and not button.disabled:
 			var center := _on_page(button.get_global_rect()).get_center()
 			buttons[button.name] = [center.x, center.y]
 	_test_state.merge({
-		"user": bar.user_id, "name": bar.user_name, "screen": _screen_name(), "notice": _notice.text, "buttons": buttons,
+		"user": bar.user_id, "name": bar.user_name, "screen": _screen_name(), "notice": _notice.text, "buttons": buttons, "pool": current.report(_on_page) if bar.table else {},
 		"code": bar.room.get("code", ""), "match": bar.table.id if bar.table else "",
 		"over": bar.table.over if bar.table else {}, "phase": bar.table.phase if bar.table else "",
 	}, true)

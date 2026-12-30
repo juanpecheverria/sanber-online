@@ -11,6 +11,10 @@ const NOW := 5000
 
 const MATCH := ["welcome", "match_found"]
 const PLAYING := MATCH + ["state_update"]
+## A pool match: the state "before" a break, the "shot" and the state "after" it.
+const POOL := ["welcome", ["match_found", {"game": "pool", "seat": 0}]]
+const POOL_BREAK := POOL + ["pool_before"]
+const POOL_AFTER := POOL_BREAK + ["pool_shot", 9000]
 const ENDED := PLAYING + [["game_over", {}]]
 
 ## Name, and what leads to that state, in order:
@@ -35,6 +39,11 @@ const SHOTS := [
 	["match_won", ENDED + [["rematch_status", {"accepted": [false, true]}], 2000]],
 	["match_lost_asked", PLAYING + [["game_over", {"winner": 1, "elo": {"before": 1200, "after": 1168}}], "rematch_status", 2000]],
 	["match_left", PLAYING + [["game_over", {"reason": "left"}], ["rematch_status", {"open": false}], 2000]],
+	["pool_my_break", POOL_BREAK],
+	["pool_rolling", POOL_BREAK + ["pool_shot", 700]],
+	["pool_rival_turn", POOL_AFTER],
+	["pool_ball_in_hand", POOL_AFTER + ["pool_foul"]],
+	["pool_won", POOL_AFTER + [["game_over", {"reason": "eight"}], ["rematch_status", {"accepted": [false, true]}]]],
 	["old_version", ["error"]],
 ]
 
@@ -88,6 +97,8 @@ func _draw_state(steps: Array, with_intro: bool) -> Image:
 			net.lost.emit()
 		elif step is String and step == "touch":
 			game._intro.touch(_now)
+		elif step is String and (step as String).begins_with("pool"):
+			net._receive(_example("state_update", _pool(step)))
 		elif step is Array:
 			net._receive(_example(step[0], step[1]))
 		else:
@@ -98,6 +109,10 @@ func _draw_state(steps: Array, with_intro: bool) -> Image:
 	var image := root.get_texture().get_image()
 	game.free()
 	return image
+
+
+func _pool(step: String) -> Dictionary:
+	return JSON.parse_string(FileAccess.get_file_as_string("res://test/pool_shot.json"))[step]
 
 
 func _example(name: String, changes: Dictionary) -> Dictionary:

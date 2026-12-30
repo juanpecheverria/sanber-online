@@ -207,10 +207,10 @@ export function poolMode(rules = SETTINGS.pool): GameMode<PoolState, PoolAction,
       turn, balls, groups, breaking, ball_in_hand: ballInHand, timeouts, turn_starts_at: turnStartsAt, turn_ends_at: turnEndsAt,
     }),
     /** Placeholder until the real one: aims straight at any ball it can touch. */
-    bot(view, seat, random) {
+    bot(view, seat, random, now) {
       const cue = view.balls[0];
       const options = targets(view, seat);
-      if (view.turn !== seat || !cue || !options.length) return null;
+      if (view.turn !== seat || now < view.turn_starts_at || !cue || !options.length) return null;
       const pick = random * options.length;
       const ball = view.balls[options[Math.floor(pick)]!]!;
       return {

@@ -23,6 +23,11 @@ func refresh(_bar: Bar, _now: int) -> void:
 	pass
 
 
+## For the browser tests: what they need to know besides the buttons. `on_page` turns a Rect2 into CSS pixels.
+func report(_on_page: Callable) -> Dictionary:
+	return {}
+
+
 func _label(rect: Rect2, font_size := 16, align := HORIZONTAL_ALIGNMENT_CENTER, color := CREAM) -> Label:
 	var label := Label.new()
 	label.position = rect.position

@@ -1,44 +1,8 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { DEBUG, enter, hook, on, person, press } from './play.ts';
 
-const DEBUG = 'http://127.0.0.1:8181/';
 /** Twice the size of the game, to test the scale too. */
 const DESKTOP = { width: 1280, height: 720 };
-const hook = (page: Page) => page.evaluate(() => JSON.parse((window as any).__barTest ?? 'null') ?? {});
-const on = (page: Page, key: string, timeout = 15_000) => expect.poll(async () => (await hook(page))[key], { timeout });
-
-/** Touches a button drawn by the game, where the player sees it. */
-async function press(page: Page, id: string) {
-  let at: [number, number] | undefined;
-  await expect.poll(async () => Boolean(at = (await hook(page)).buttons?.[id]), { message: `botón ${id}`, timeout: 15_000 }).toBe(true);
-  const [x, y] = at!;
-  await page.mouse.move(x, y);
-  await page.waitForTimeout(60);
-  await page.mouse.down();
-  await page.waitForTimeout(60);
-  await page.mouse.up();
-}
-
-/** Touches to enter, and once more to skip the intro. */
-async function enter(page: Page) {
-  await on(page, 'screen', 45_000).toBe('intro');
-  await press(page, 'enter');
-  await expect.poll(async () => 'enter' in ((await hook(page)).buttons ?? {})).toBe(false);
-  await page.mouse.down();
-  await page.mouse.up();
-}
-
-/** Another person: a context of its own, with the same screen. */
-async function person(browser: Browser, use: object, url = DEBUG) {
-  const page = await (await browser.newContext(use)).newPage();
-  await page.addInitScript(() => {
-    const w = window as any;
-    w.__sockets = [];
-    w.WebSocket = class extends WebSocket { constructor(...args: [string, string[]?]) { super(...args); w.__sockets.push(this); } };
-  });
-  await page.goto(url);
-  await enter(page);
-  return page;
-}
 
 /** Plays until somebody wins. */
 async function play(pages: Page[]) {
@@ -201,6 +165,7 @@ test('intro: el cielo no salta al terminar de cargar, y entra al bar', async ({ 
   expect(Date.now() - start).toBeGreaterThan(4000);
   expect(Date.now() - start).toBeLessThan(9000);
   await page.reload();
+  await on(page, 'screen', 45_000).toBe('intro');
   await press(page, 'enter');
   const again = Date.now();
   await on(page, 'screen').toBe('hub');

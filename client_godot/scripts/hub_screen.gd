@@ -4,7 +4,7 @@ extends Screen
 
 const GAMES: Array[String] = ["coin", "pool", "pingpong"]
 ## The rest are shown, but cannot be played yet.
-const OPEN: Array[String] = ["coin"]
+const OPEN: Array[String] = ["coin", "pool"]
 const CARD := Vector2(196, 196)
 
 var _name: Label

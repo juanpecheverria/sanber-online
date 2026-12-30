@@ -23,7 +23,7 @@ export interface GameMode<State, Action, View> {
   /** Only what this player may know. */
   viewFor(state: State, player: Seat): View;
   /** What a bot in this seat would do now, or null to wait. `random` goes from 0 to 1. It sees the same as a person. */
-  bot(view: View, seat: Seat, random: number): Action | null;
+  bot(view: View, seat: Seat, random: number, now: number): Action | null;
   /** Before this, a match that gets cut is voided instead of lost. */
   hasStarted(state: State): boolean;
   result(state: State): { winner: Seat; reason: string } | null;

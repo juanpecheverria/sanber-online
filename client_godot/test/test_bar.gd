@@ -183,7 +183,7 @@ func test_only_the_rival_presence_matters() -> void:
 
 
 func test_every_way_to_end_has_a_text() -> void:
-	for reason: String in ["timeouts", "left", "disconnect", "too_many_disconnects"]:
+	for reason: String in ["timeouts", "left", "disconnect", "too_many_disconnects", "eight", "eight_foul", "eight_early"]:
 		assert_ne(Strings.why({"winner": 0, "reason": reason}, 0), "", reason)
 		assert_ne(Strings.why({"winner": 1, "reason": reason}, 0), "", reason)
 	for reason: String in ["restart", "seat_taken", "no_show", "both_disconnected", "left", "disconnect", "too_many_disconnects"]:

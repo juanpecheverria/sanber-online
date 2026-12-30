@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openDatabase } from '../src/db.ts';
 import { coinMode } from '../src/game/coin.ts';
+import { poolMode } from '../src/game/pool.ts';
 import { createLobby, type Client } from '../src/lobby.ts';
 import { createMetrics } from '../src/metrics.ts';
 import { createResults } from '../src/results.ts';
@@ -16,7 +17,7 @@ function bar(options: { failingSave?: boolean } = {}) {
   const results = createResults(db);
   if (options.failingSave) results.save = () => { throw new Error('disk full'); };
   const logs: any[] = [];
-  const lobby = createLobby({ results, now: () => now, count: createMetrics(db, () => now), log: (event, data) => { logs.push({ event, ...data }); }, modes: { coin: coinMode() } });
+  const lobby = createLobby({ results, now: () => now, count: createMetrics(db, () => now), log: (event, data) => { logs.push({ event, ...data }); }, modes: { coin: coinMode(), pool: poolMode() } });
   const people: any[] = [];
   const enter = (id: string) => {
     if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) db.prepare('INSERT INTO users VALUES (?, ?, 1)').run(id, id);
@@ -235,8 +236,53 @@ test('lobby: refuses other matches, other turns and cheating after the end', () 
 test('lobby: games that are not ready cannot be chosen', () => {
   const { lobby, enter } = bar();
   const a = enter('ana');
-  lobby.joinQueue('ana', 'pool');
+  lobby.joinQueue('ana', 'pingpong');
   assert.equal(a.last('ERROR').code, 'INVALID_ACTION');
+});
+
+test('lobby: pool against the bot goes on until somebody wins, and the bot waits for the balls to stop', () => {
+  const { lobby, enter, pass, logs } = bar();
+  const a = enter('ana');
+  lobby.joinQueue('ana', 'pool');
+  pass(20_000);
+  const { match_id: id, opponent } = a.last('MATCH_FOUND');
+  assert.equal(opponent.is_bot, true);
+  const mode = poolMode();
+  for (let i = 0; i < 5000 && !a.last('GAME_OVER'); i++) {
+    const { state, match_time } = a.last('STATE_UPDATE');
+    if (state.turn === 0) {
+      if (match_time < state.turn_starts_at) pass(state.turn_starts_at - match_time);
+      lobby.act('ana', id, mode.bot(state, 0, (i % 97) / 97, state.turn_starts_at));
+    }
+    pass(1000);
+  }
+  assert.ok(a.last('GAME_OVER'), 'it never ended');
+  const shots = a.got.flatMap((m) => (m.t === 'STATE_UPDATE' ? m.events.filter((e: any) => e.type === 'shot').map((e: any) => ({ seat: e.seat, at: m.match_time, ends: m.match_time + e.duration_ms })) : []));
+  assert.ok(shots.some((s) => s.seat === 1), 'the bot never shot');
+  for (const [i, shot] of shots.entries()) assert.ok(i === 0 || shot.at >= shots[i - 1]!.ends, `shot ${i} came before the balls stopped`);
+  assert.equal(logs.some((l) => l.event === 'rejected'), false);
+});
+
+test('lobby: whoever comes back in the middle of a shot sees the balls at rest, and the turn loses no time', () => {
+  const { lobby, enter, silence } = bar();
+  const a = enter('ana');
+  enter('beto');
+  lobby.createRoom('ana', 'pool');
+  lobby.joinRoom('beto', a.last('ROOM_STATE').code);
+  const id = a.last('MATCH_FOUND').match_id;
+  const shooter = a.last('STATE_UPDATE').state.turn === 0 ? 'ana' : 'beto';
+  lobby.act(shooter, id, { type: 'shot', angle: 0, power: 1, spin: { x: 0, y: 0 } });
+  const after = a.last('STATE_UPDATE');
+  assert.equal(after.events[0].type, 'shot');
+  silence(500);
+  a.out();
+  silence(5000);
+  const back = enter('ana');
+  const seen = back.last('STATE_UPDATE');
+  assert.equal(seen.phase, 'ACTIVE');
+  assert.deepEqual(seen.state, after.state);
+  assert.deepEqual(seen.events, []);
+  assert.equal(seen.match_time, after.match_time + 500);
 });
 
 test('lobby: leaving gives the win to the rival and closes the rematch', () => {

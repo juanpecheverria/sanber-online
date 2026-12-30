@@ -45,6 +45,22 @@ const I_HIT := "Salió %s. ¡Acertaste!"
 const I_MISS := "Salió %s. No acertaste"
 const RIVAL_HIT := "Salió %s. %s acertó"
 const RIVAL_MISS := "Salió %s. %s no acertó"
+const OPEN_TABLE := "Mesa abierta"
+const POOL_TURN := "Te toca  %d s"
+const MY_SHOT := "Tu tiro..."
+const RIVAL_SHOT := "Tira %s..."
+const BALLS_ROLLING := "Las bolas todavía se mueven..."
+const BALL_IN_HAND := "Arrastrá la blanca adonde quieras y tirá"
+const HOW_TO_MOUSE := "Apuntá, mantené el clic, llevá el mouse hacia atrás y soltá"
+const HOW_TO_TOUCH := "Arrastrá para apuntar. Para tirar, bajá la barra y soltá"
+const MY_FOUL := {
+	"scratch": "Falta: metiste la blanca", "no_hit": "Falta: no tocaste ninguna bola",
+	"wrong_ball": "Falta: tocaste primero una que no era tuya", "timeout": "Se te acabó el tiempo",
+}
+const RIVAL_FOUL := {
+	"scratch": "Falta: tu rival metió la blanca", "no_hit": "Falta: tu rival no tocó ninguna bola",
+	"wrong_ball": "Falta: tu rival tocó primero una que no era suya", "timeout": "A tu rival se le acabó el tiempo",
+}
 const LEAVE := "Abandonar"
 const LEAVE_SURE := "¿Seguro?"
 const LEAVE_WAITING := "Salir"
@@ -62,10 +78,12 @@ const VOID := "Partida anulada"
 const MISSED := "Tu última partida: %s"
 
 const WHY_WON := {
+	"eight": "Metiste la 8", "eight_foul": "Tu rival metió la 8 con falta", "eight_early": "Tu rival metió la 8 antes de tiempo",
 	"timeouts": "Tu rival dejó pasar sus turnos", "left": "Tu rival abandonó",
 	"disconnect": "Tu rival no volvió", "too_many_disconnects": "Tu rival se cortó demasiadas veces",
 }
 const WHY_LOST := {
+	"eight": "Tu rival metió la 8", "eight_foul": "Metiste la 8 con falta", "eight_early": "Metiste la 8 antes de tiempo",
 	"timeouts": "Dejaste pasar tus turnos", "left": "Abandonaste",
 	"disconnect": "No volviste a tiempo", "too_many_disconnects": "Te cortaste demasiadas veces",
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { SETTINGS } from '../src/settings.ts';
 import { CLIENT, SERVER, parseClientMessage, parseServerMessage } from '../../protocol/src/index.ts';
 
 const dir = new URL('../../protocol/examples/', import.meta.url);
@@ -19,6 +20,14 @@ for (const file of files) {
 test('el cliente y el servidor tienen la misma versión', () => {
   const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
   assert.equal(read('client_godot/project.godot').match(/^config\/version="(.+)"$/m)?.[1], JSON.parse(read('package.json')).version);
+});
+
+test('la mesa de Pool mide lo mismo en el cliente y en el servidor', () => {
+  const source = readFileSync(new URL('../../client_godot/scripts/pool_table.gd', import.meta.url), 'utf8');
+  const drawn = Object.fromEntries([...source.matchAll(/^const ([A-Z_]+) := ([\d.]+)$/gm)].map(([, name, value]) => [name, Number(value)]));
+  const { length, width, radius, corner, side } = SETTINGS.pool.physics;
+  const { SLACK, ...sizes } = drawn;
+  assert.deepEqual(sizes, { LENGTH: length, WIDTH: width, RADIUS: radius, CORNER_RADIUS: corner.radius, SIDE_RADIUS: side.radius, SIDE_DEPTH: side.depth });
 });
 
 const hello = (over: object) => JSON.stringify({ v: 1, t: 'HELLO', seq: 1, d: { client: '0.1.0' }, ...over });

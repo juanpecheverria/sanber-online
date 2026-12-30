@@ -19,7 +19,7 @@ const ready = await step('verify', ['tools/verify.mjs'], 180_000)
   && await step('export final', ['tools/build-web.mjs', 'release'], 300_000);
 if (ready) {
   await Promise.all([
-    step('navegadores', ['node_modules/@playwright/test/cli.js', 'test'], 300_000),
+    step('navegadores', ['node_modules/@playwright/test/cli.js', 'test'], 480_000),
     step('mala red', ['server/test/badnet.ts'], 60_000),
     docker && step('docker', ['tools/test-docker.mjs'], 360_000),
   ]);

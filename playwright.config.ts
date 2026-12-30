@@ -13,6 +13,7 @@ const small = { viewport: { width: 640, height: 360 } };
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
+  // With 5, a PC with 12 threads ran out of memory.
   workers: 3,
   fullyParallel: true,
   forbidOnly: true,
