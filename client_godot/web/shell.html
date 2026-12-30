@@ -56,8 +56,8 @@ $GODOT_HEAD_INCLUDE
       const left = Math.floor((w / scale - 640) / 2), top = Math.floor((h / scale - 360) / 2);
       let n = 1970;
       const next = (from, size) => from + (n = (n * 16807) % 2147483647) % size;
-      for (let i = 0; i < 400; i++) {
-        const x = next(-320, 1280), y = next(-180, 720);
+      for (let i = 0; i < 1200; i++) {
+        const x = next(-640, 1920), y = next(-540, 1440);
         c.fillStyle = `rgba(255,255,255,${next(350, 650) / 1000})`;
         c.fillRect(Math.round((left + x) * scale), Math.round((top + y) * scale), Math.ceil(scale), Math.ceil(scale));
       }

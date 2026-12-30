@@ -49,6 +49,7 @@ export const MIGRATIONS = [
      game TEXT
    ) STRICT;
    CREATE INDEX events_by_type ON events (type, user_id, at);`,
+  'CREATE INDEX sessions_by_user ON sessions (user_id);',
 ];
 
 /** All or nothing. */

@@ -506,3 +506,14 @@ test('lobby: an end sent to a dead connection is told again on coming back', () 
   back.out();
   assert.equal(enter('beto').last('GAME_OVER'), undefined);
 });
+
+test('lobby: whoever leaves already knows how it ended', () => {
+  const { lobby, enter, pass, table, turn, pick } = bar();
+  const { a, id } = table();
+  pass(1000);
+  pick(id, turn(a));
+  lobby.leaveMatch('ana', id);
+  assert.equal(a.last('GAME_OVER').reason, 'left');
+  a.out();
+  assert.equal(enter('ana').last('GAME_OVER'), undefined);
+});

@@ -1,10 +1,10 @@
 class_name StarrySky
 ## The starry sky. web/shell.html draws the same one while the game loads: the numbers here have to match those there.
 
-const COUNT := 400
+const COUNT := 1200
 const SEED := 1970
 ## What is drawn, in game coordinates: more than the game area, for windows that are not exactly its size.
-const AREA := Rect2i(-320, -180, 1280, 720)
+const AREA := Rect2i(-640, -540, 1920, 1440)
 
 static var _stars: Array[Vector3i] = []
 

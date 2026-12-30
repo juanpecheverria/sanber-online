@@ -217,3 +217,20 @@ test('un error de la página se cuenta al volver a entrar', async ({ page }) => 
   await expect.poll(() => sent.filter((m) => m.t === 'CLIENT_ERROR').length, { timeout: 45_000 }).toBe(1);
   expect(sent.find((m) => m.t === 'CLIENT_ERROR').d.message).toMatch(/^El navegador cort/);
 });
+
+test('cambiar el tamaño de la ventana reacomoda el juego', async ({ page }, info) => {
+  test.skip(info.project.name === 'iphone', 'solo para ventanas');
+  await page.setViewportSize({ width: 1366, height: 650 });
+  await page.goto(DEBUG);
+  await enter(page);
+  await on(page, 'screen').toBe('hub');
+  for (const [width, height, view] of [[800, 450, [800, 450]], [1920, 1080, [640, 360]], [1366, 768, [683, 384]]] as const) {
+    await page.setViewportSize({ width, height });
+    await on(page, 'view').toEqual(view);
+    await expect.poll(async () => Object.values((await hook(page)).buttons as Record<string, [number, number]>)
+      .every(([x, y]) => x > 0 && y > 0 && x < width && y < height)).toBe(true);
+  }
+  // Buttons still answer where they are seen.
+  await press(page, 'quick_coin');
+  await on(page, 'screen').toBe('queue');
+});

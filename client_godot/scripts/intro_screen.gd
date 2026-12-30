@@ -39,9 +39,20 @@ func _init() -> void:
 func _input(event: InputEvent) -> void:
 	if _step == Step.DONE:
 		return
-	if (event is InputEventMouseButton or event is InputEventKey) and event.is_pressed() and not event.is_echo():
+	if _is_touch(event):
 		get_viewport().set_input_as_handled()
 		touch(_now)
+
+
+## Not the wheel, nor the keys used to change tab: whoever enters has to be looking.
+func _is_touch(event: InputEvent) -> bool:
+	if not event.is_pressed() or event.is_echo():
+		return false
+	if event is InputEventMouseButton:
+		return event.button_index == MOUSE_BUTTON_LEFT
+	if event is InputEventKey and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+		return event.unicode != 0 or event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]
+	return false
 
 
 ## The first one enters, and the second one skips.
@@ -93,8 +104,10 @@ func _draw() -> void:
 	draw_rect(area, NIGHT)
 	# Whole pixels, or the stars would shiver.
 	var far := roundf(fall * 0.25)
+	var seen := Rect2(-global_position, get_viewport_rect().size)
 	for star in StarrySky.stars():
-		draw_rect(Rect2(star.x, star.y - far, 1, 1), Color(1, 1, 1, star.z / 1000.0))
+		if seen.has_point(Vector2(star.x, star.y - far)):
+			draw_rect(Rect2(star.x, star.y - far, 1, 1), Color(1, 1, 1, star.z / 1000.0))
 	if fall == 0.0:
 		return
 	var closer := clampf(inverse_lerp(PAN_END, ZOOM_END, progress), 0.0, 1.0)
@@ -109,15 +122,15 @@ func _draw() -> void:
 
 func _draw_city(origin: Vector2, zoom: float, below: float) -> void:
 	draw_set_transform(origin + Vector2(0, below) * zoom, 0.0, Vector2(zoom, zoom))
-	for i in 20:
+	for i in 30:
 		var height := 90 + (i * 53) % 70
-		draw_rect(Rect2(-320 + i * 64, 310 - height, 58, height + 250), CITY)
+		draw_rect(Rect2(-640 + i * 64, 310 - height, 58, height + 600), CITY)
 
 
 func _draw_street(origin: Vector2, zoom: float, below: float) -> void:
 	draw_set_transform(origin + Vector2(0, below) * zoom, 0.0, Vector2(zoom, zoom))
-	draw_rect(Rect2(-320, 310, 1280, 230), STREET)
-	draw_rect(Rect2(-320, 310, 1280, 5), STREET.lightened(0.2))
+	draw_rect(Rect2(-640, 310, 1920, 600), STREET)
+	draw_rect(Rect2(-640, 310, 1920, 5), STREET.lightened(0.2))
 	draw_rect(Rect2(140, 110, 360, 200), WALL)
 	draw_rect(Rect2(132, 102, 376, 10), WALL.darkened(0.3))
 	draw_rect(Rect2(190, 124, 260, 42), NIGHT)

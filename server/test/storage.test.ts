@@ -19,7 +19,7 @@ test('db: creates the folder, uses WAL and keeps the data after reopening', () =
   const { user, token } = createSessions(first).open();
   first.close();
   const second = openDatabase(file);
-  assert.deepEqual(createSessions(second).open(token), { user });
+  assert.deepEqual(createSessions(second).open(token), { user, newVisit: false });
   assert.equal(second.prepare('SELECT count(*) AS n FROM schema_migrations').get()!.n, MIGRATIONS.length);
   second.close();
 });
@@ -53,7 +53,7 @@ test('sessions: the token recovers the user and is saved only as a hash', () => 
   assert.equal(user.name, 'Ñandú 7');
   assert.match(token!, /^[\w-]{43}$/);
   now = 2000;
-  assert.deepEqual(sessions.open(token, 'Otro'), { user });
+  assert.deepEqual(sessions.open(token, 'Otro'), { user, newVisit: false });
   const row = db.prepare('SELECT * FROM sessions').get()!;
   assert.equal(row.last_seen_at, 2000);
   assert.ok(!JSON.stringify(row).includes(token!));

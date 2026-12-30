@@ -99,3 +99,36 @@ func test_a_double_touch_is_sent_once() -> void:
 	now += 2000
 	parts[0]._on_asked("JOIN_QUEUE", {"game": "coin"})
 	assert_eq(_types(parts[1]).count("JOIN_QUEUE"), 2)
+
+
+func _push(event: InputEvent) -> void:
+	get_viewport().push_input(event)
+
+
+func test_only_a_real_touch_or_key_enters() -> void:
+	var parts := _game("ABCDE")
+	_welcome(parts[2])
+	for code: Key in [KEY_CTRL, KEY_SHIFT, KEY_ALT, KEY_META, KEY_F11]:
+		var key := InputEventKey.new()
+		key.keycode = code
+		key.pressed = true
+		_push(key)
+	for button: MouseButton in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_RIGHT]:
+		var click := InputEventMouseButton.new()
+		click.button_index = button
+		click.pressed = true
+		_push(click)
+	assert_true(parts[0]._intro.is_waiting())
+	assert_does_not_have(_types(parts[1]), "JOIN_ROOM")
+	var space := InputEventKey.new()
+	space.keycode = KEY_SPACE
+	space.unicode = 32
+	space.pressed = true
+	_push(space)
+	assert_false(parts[0]._intro.is_waiting())
+
+
+func test_the_sky_covers_every_window_drawn_at_its_real_size() -> void:
+	for view: Vector2 in [Vector2(1279, 719), Vector2(1366, 650), Vector2(960, 950)]:
+		var seen := Rect2(((Screen.SIZE - view) / 2.0).floor(), view)
+		assert_true(Rect2(StarrySky.AREA).encloses(seen), str(view))

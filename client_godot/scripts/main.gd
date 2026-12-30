@@ -16,6 +16,7 @@ var clock := func() -> int: return Time.get_ticks_msec()
 var _page := Page.new()
 var _screens := {}
 var _intro := IntroScreen.new()
+var _window_size := Vector2i.ZERO
 var _asked := []
 var _asked_at := -REPEAT_MS
 var _online := false
@@ -30,7 +31,6 @@ var _test_state := {"status": "connecting", "rtt": -1, "view": [0, 0]}
 
 
 func _ready() -> void:
-	get_viewport().size_changed.connect(_center_game)
 	_center_game()
 	var waiting := WaitScreen.new()
 	_screens = {"hub": HubScreen.new(), "match": MatchScreen.new(), "connecting": waiting, "joining": waiting, "room": waiting, "queue": waiting, "intro": _intro}
@@ -69,10 +69,12 @@ func _fill_screen() -> void:
 
 
 func _center_game() -> void:
+	_window_size = get_window().size
 	_fill_screen()
 	var view := get_viewport_rect().size
 	position = ((view - Screen.SIZE) / 2.0).floor()
 	_test_state["view"] = [view.x, view.y]
+	queue_redraw()
 
 
 ## Inside the bar. Placeholder until the final art.
@@ -90,6 +92,9 @@ func _screen_name() -> String:
 
 
 func _process(_delta: float) -> void:
+	# With whole scales, Godot does not tell when only the window changes.
+	if get_window().size != _window_size:
+		_center_game()
 	var now: int = clock.call()
 	_intro.refresh(bar, now)
 	var current: Screen = _screens[bar.screen()]

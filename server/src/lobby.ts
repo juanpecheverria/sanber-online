@@ -120,7 +120,7 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
       if (!player) continue;
       player.place = null;
       player.lastTable = table.id;
-      if (table.over && !knowsEnd) player.missed = { told: table.over.told[seat], until: now() + rules.missedMs };
+      if (table.over && !knowsEnd && player !== leaver) player.missed = { told: table.over.told[seat], until: now() + rules.missedMs };
       if (player !== leaver) player.client?.send('REMATCH_STATUS', { match_id: table.id, accepted: table.accepted, open: false });
       forget(player);
     }

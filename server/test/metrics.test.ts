@@ -7,21 +7,22 @@ import { test } from 'node:test';
 import { openDatabase } from '../src/db.ts';
 import { createMetrics } from '../src/metrics.ts';
 import { createResults } from '../src/results.ts';
+import { createSessions } from '../src/sessions.ts';
 import { SETTINGS } from '../src/settings.ts';
 
 test('metrics: reconnecting is the same visit, and coming back later is another', () => {
   let now = 1_000_000;
-  const db = openDatabase(':memory:');
-  const count = createMetrics(db, () => now);
-  const visits = () => db.prepare("SELECT count(*) AS n FROM events WHERE type = 'session_start'").get()!.n;
-  count('session_start', { userId: 'ana' });
-  now += 5000;
-  count('session_start', { userId: 'ana' });
-  count('session_start', { userId: 'beto' });
-  assert.equal(visits(), 2);
-  now += SETTINGS.metrics.visitMs;
-  count('session_start', { userId: 'ana' });
-  assert.equal(visits(), 3);
+  const sessions = createSessions(openDatabase(':memory:'), () => now);
+  const first = sessions.open();
+  assert.equal(first.newVisit, true);
+  // A long game with a short cut at the end.
+  now += SETTINGS.metrics.visitMs + 60_000;
+  sessions.left(first.user.id);
+  now += 2000;
+  assert.equal(sessions.open(first.token).newVisit, false);
+  sessions.left(first.user.id);
+  now += SETTINGS.metrics.visitMs + 1;
+  assert.equal(sessions.open(first.token).newVisit, true);
 });
 
 test('metrics: a database that fails does not stop the game', (t) => {
@@ -49,6 +50,9 @@ test('npm run stats: shows the use of each table, and works without data', () =>
       const startedAt = Date.now() - daysAgo * 86_400_000;
       results.save({ id, game: 'coin', reason: 'score', winner: 0, startedAt, endedAt: startedAt + 65_000, players: [{ userId: null, rtt: null }, { userId: null, rtt: 40 }] });
     }
+    const at = Date.now() - 86_400_000;
+    results.save({ id: 'void', game: 'coin', reason: 'no_show', winner: null, startedAt: at, endedAt: at + 600_000, players: [{ userId: null, rtt: null }, { userId: null, rtt: null }] });
+    results.save({ id: 'pool', game: 'pool', reason: 'score', winner: 0, startedAt: at, endedAt: at + 119_700, players: [{ userId: null, rtt: null }, { userId: null, rtt: null }] });
     count('disconnect', { userId: 'ana' });
     count('disconnect', { userId: 'ana' });
     count('reconnect_ok', { userId: 'ana' });
@@ -56,6 +60,8 @@ test('npm run stats: shows the use of each table, and works without data', () =>
     const { stdout } = stats(file);
     assert.match(stdout, /Visitas: 1 de 1/);
     assert.match(stdout, /Cara o ceca: 2 partidas terminadas \(0 entre personas, 2 con bot\), 1:05/);
+    assert.match(stdout, /Anuladas: no arrancó 1/);
+    assert.match(stdout, /Pool: 1 partidas terminadas .* 2:00 en promedio/);
     assert.match(stdout, /Cortes en partida: 2, volvieron 1 \(50%\)/);
     assert.match(stdout, /40 ms/);
     assert.match(stats(file, '7').stdout, /Cara o ceca: 1 partidas/);

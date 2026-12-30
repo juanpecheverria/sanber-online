@@ -121,8 +121,8 @@ test('a failure in the server closes that connection with a reason, and the rest
   const sockets = attachWebSocket(server, {
     config: loadConfig({}), isAllowedOrigin: () => true, log, count: () => {}, lobby: createLobby({ results, log }),
     sessions: {
-      open: (token) => { if (token) throw new Error('disk full'); return { user: { id: 'u', name: 'Ana' }, token: 'x' }; },
-      rename: () => null,
+      open: (token) => { if (token) throw new Error('disk full'); return { user: { id: 'u', name: 'Ana' }, token: 'x', newVisit: true }; },
+      rename: () => null, left: () => {},
     },
   });
   const healthy = await join(port);

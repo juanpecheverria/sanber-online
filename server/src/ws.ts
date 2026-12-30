@@ -113,10 +113,10 @@ export function attachWebSocket(server: Server, { config, sessions, lobby, log, 
       if (msg.t === 'HELLO') {
         if (user) return reject('BAD_MESSAGE', msg.t);
         clearTimeout(helloTimer);
-        const session = sessions.open(msg.d.token, msg.d.name);
+        const { newVisit, ...session } = sessions.open(msg.d.token, msg.d.name);
         user = session.user;
         record('hello', { version: msg.d.client, new_user: session.token !== undefined });
-        count('session_start', { userId: user.id });
+        if (newVisit) count('session_start', { userId: user.id });
         send('WELCOME', { ...session, server_time: Date.now(), env: config.env, version: config.version, place: lobby.placeOf(user.id) });
         return lobby.connect(user, client);
       }
@@ -175,7 +175,9 @@ export function attachWebSocket(server: Server, { config, sessions, lobby, log, 
       clearTimeout(helloTimer);
       senders.delete(ws);
       record('close', { code });
-      if (user) lobby.disconnect(user.id, client);
+      if (!user) return;
+      lobby.disconnect(user.id, client);
+      try { sessions.left(user.id); } catch (error) { record('internal_error', { reason: (error as Error).message }); }
     });
     ws.on('message', (data, isBinary) => {
       if (ws.readyState !== ws.OPEN || overloaded()) return;
