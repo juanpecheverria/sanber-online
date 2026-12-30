@@ -10,7 +10,7 @@ const SERVER_FIELDS := {
 	"QUEUE_STATUS": {"game": TYPE_STRING, "state": TYPE_STRING},
 	"ROOM_STATE": {"code": TYPE_STRING, "game": TYPE_STRING, "players": TYPE_ARRAY},
 	"MATCH_FOUND": {"match_id": TYPE_STRING, "game": TYPE_STRING, "seat": TYPE_FLOAT, "opponent": TYPE_DICTIONARY},
-	"STATE_UPDATE": {"match_id": TYPE_STRING, "phase": TYPE_STRING, "match_time": TYPE_FLOAT, "state": TYPE_DICTIONARY, "events": TYPE_ARRAY},
+	"STATE_UPDATE": {"match_id": TYPE_STRING, "phase": TYPE_STRING, "match_time": TYPE_FLOAT, "server_time": TYPE_FLOAT, "state": TYPE_DICTIONARY, "events": TYPE_ARRAY},
 	"PLAYER_STATUS": {"match_id": TYPE_STRING, "seat": TYPE_FLOAT, "status": TYPE_STRING},
 	"GAME_OVER": {"match_id": TYPE_STRING, "reason": TYPE_STRING},
 	"REMATCH_STATUS": {"match_id": TYPE_STRING, "accepted": TYPE_ARRAY, "open": TYPE_BOOL},

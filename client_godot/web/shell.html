@@ -10,7 +10,7 @@
   #canvas { display: block; outline: none; }
   #sky, .notice { position: fixed; inset: 0; }
   #sky { background: #0b0e24; transition: opacity .4s; }
-  #stars { width: 100%; height: 100%; image-rendering: pixelated; }
+  #stars { width: 100%; height: 100%; }
   #progress { position: absolute; left: 50%; bottom: 18%; width: min(240px, 60vw); transform: translateX(-50%); }
   #progress i { display: block; height: 4px; width: 0; background: #f2b84b; }
   #progress p { margin: 0 0 8px; text-align: center; }
@@ -33,7 +33,7 @@ $GODOT_HEAD_INCLUDE
 <body data-state="loading">
 <canvas id="canvas" tabindex="0"></canvas>
 <div id="sky">
-  <canvas id="stars" width="640" height="360"></canvas>
+  <canvas id="stars"></canvas>
   <div id="progress"><p id="label">Abriendo el bar...</p><i id="bar"></i></div>
 </div>
 <button id="share"></button>
@@ -46,14 +46,31 @@ $GODOT_HEAD_INCLUDE
 <div id="rotate" class="notice"><p>Girá el teléfono para jugar</p></div>
 <div id="problem" class="notice" role="alert"><p id="reason"></p><button onclick="location.reload()">Recargar</button></div>
 <script>
-  // Drawn before the engine downloads, so the sky shows up right away.
+  // Drawn before the engine downloads, so the sky shows up right away. The game goes on from this same sky:
+  // the numbers match scripts/starry_sky.gd, and the scale matches _fill_screen() in scripts/main.gd.
   (() => {
-    const c = document.getElementById('stars').getContext('2d');
-    let n = 1970;
-    const next = () => (n = (n * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 90; i++) { c.fillStyle = `rgba(255,255,255,${0.35 + next() * 0.65})`; c.fillRect(next() * 640 | 0, next() * 360 | 0, 1, 1); }
+    const canvas = document.getElementById('stars'), c = canvas.getContext('2d');
+    const draw = () => {
+      const w = canvas.width = Math.round(innerWidth * devicePixelRatio), h = canvas.height = Math.round(innerHeight * devicePixelRatio);
+      const fit = Math.min(w / 640, h / 360), scale = 'ontouchstart' in window ? fit : Math.max(1, Math.floor(fit));
+      const left = Math.floor((w / scale - 640) / 2), top = Math.floor((h / scale - 360) / 2);
+      let n = 1970;
+      const next = (from, size) => from + (n = (n * 16807) % 2147483647) % size;
+      for (let i = 0; i < 400; i++) {
+        const x = next(-320, 1280), y = next(-180, 720);
+        c.fillStyle = `rgba(255,255,255,${next(350, 650) / 1000})`;
+        c.fillRect(Math.round((left + x) * scale), Math.round((top + y) * scale), Math.ceil(scale), Math.ceil(scale));
+      }
+    };
+    draw();
+    addEventListener('resize', () => { if (document.body.dataset.state === 'loading') draw(); });
   })();
-  const fail = (text) => {
+  // Kept until the next connection, because after most of these the player has to reload. See takeError.
+  const remember = (text) => { try { if (!sessionStorage.getItem('bar_error')) sessionStorage.setItem('bar_error', String(text).slice(0, 500)); } catch {} };
+  addEventListener('error', (e) => { if (e.message) remember(`${e.message} (${e.lineno}:${e.colno})`); });
+  addEventListener('unhandledrejection', (e) => remember(e.reason?.message ?? e.reason));
+  const fail = (text) => { remember(text); show(text); };
+  const show = (text) => {
     document.body.dataset.state = 'failed';
     document.getElementById('reason').textContent = text;
     document.getElementById('problem').classList.add('on');
@@ -116,7 +133,9 @@ $GODOT_HEAD_INCLUDE
         else if (code && linkBox.style.display !== 'block') shareButton.style.display = 'block';
         for (const el of [shareButton, linkBox]) Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px`, fontSize: `${Math.max(16, height * 0.32)}px` });
       },
-      stop: fail,
+      stop: show,
+      reducedMotion: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+      takeError: () => { try { const text = sessionStorage.getItem('bar_error') ?? ''; sessionStorage.removeItem('bar_error'); return text; } catch { return ''; } },
     };
   })();
   // Registered before the engine, whose own handler shows a browser alert.

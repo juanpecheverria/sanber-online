@@ -14,8 +14,13 @@ const PLAYING := MATCH + ["state_update"]
 const ENDED := PLAYING + [["game_over", {}]]
 
 ## Name, and what leads to that state, in order:
-## a server example (from /protocol/examples), one with changes as [name, changes], ms that go by, or "lost" for a cut.
+## a server example (from /protocol/examples), one with changes as [name, changes], ms that go by, "lost" for a cut, or "touch".
+## All but the intro start inside the bar.
 const SHOTS := [
+	["intro_title", ["welcome"]],
+	["intro_street", ["welcome", "touch", 3800]],
+	["intro_door", ["welcome", "touch", 5000]],
+	["intro_opening", ["welcome", "lobby_state", "touch", 6500]],
 	["connecting", []],
 	["hub", ["welcome", "lobby_state"]],
 	["hub_notice", ["welcome", "lobby_state", ["error", {"code": "ROOM_NOT_FOUND", "message": "Esa sala no existe o ya se cerró", "fatal": false}]]],
@@ -55,7 +60,7 @@ func _run() -> void:
 	for shot: Array in SHOTS:
 		if filter and not (shot[0] as String).contains(filter):
 			continue
-		var image := await _draw_state(shot[1])
+		var image := await _draw_state(shot[1], (shot[0] as String).begins_with("intro"))
 		image.save_png(folder.path_join("%s.png" % shot[0]))
 		images.append(image)
 		print("SHOT %s" % shot[0])
@@ -64,7 +69,7 @@ func _run() -> void:
 	quit()
 
 
-func _draw_state(steps: Array) -> Image:
+func _draw_state(steps: Array, with_intro: bool) -> Image:
 	_now = NOW
 	var game: Node = load("res://scenes/main.tscn").instantiate()
 	var net: Net = game.get_node("Net")
@@ -74,11 +79,15 @@ func _draw_state(steps: Array) -> Image:
 	root.add_child(game)
 	# Messages come from the examples, never from a server that happens to be running.
 	net.set_process(false)
+	if not with_intro:
+		game._intro.finish()
 	for step: Variant in steps:
 		if step is int:
 			_now += step
 		elif step is String and step == "lost":
 			net.lost.emit()
+		elif step is String and step == "touch":
+			game._intro.touch(_now)
 		elif step is Array:
 			net._receive(_example(step[0], step[1]))
 		else:

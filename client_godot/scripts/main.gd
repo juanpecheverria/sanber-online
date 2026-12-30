@@ -1,9 +1,11 @@
 extends Node2D
 ## Joins the connection, what we know (Bar) and the screens.
 
-const STAR_COUNT := 160
-## Sky drawn around the game area, for screens that are not 16:9.
-const SKY_MARGIN := Vector2(200, 80)
+const WALL := Color("1c1326")
+const PLANK := Color("241930")
+const FLOOR := Color("2e1c1a")
+## The same request again within this time is a double touch.
+const REPEAT_MS := 800
 const LOCAL_URL := "ws://127.0.0.1:8080"
 const NAME_LENGTH := 16
 const CODE_LENGTH := 5
@@ -13,7 +15,9 @@ var clock := func() -> int: return Time.get_ticks_msec()
 
 var _page := Page.new()
 var _screens := {}
-var _stars: Array[Vector3] = []
+var _intro := IntroScreen.new()
+var _asked := []
+var _asked_at := -REPEAT_MS
 var _online := false
 var _stopped := ""
 var _dev_version := ""
@@ -26,24 +30,21 @@ var _test_state := {"status": "connecting", "rtt": -1, "view": [0, 0]}
 
 
 func _ready() -> void:
-	if DisplayServer.is_touchscreen_available():
-		_fill_screen()
 	get_viewport().size_changed.connect(_center_game)
 	_center_game()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1970
-	for i in STAR_COUNT:
-		_stars.append(Vector3(
-			rng.randi_range(-int(SKY_MARGIN.x), int(Screen.SIZE.x + SKY_MARGIN.x)),
-			rng.randi_range(-int(SKY_MARGIN.y), int(Screen.SIZE.y + SKY_MARGIN.y)),
-			rng.randf_range(0.35, 1.0)))
 	var waiting := WaitScreen.new()
-	_screens = {"hub": HubScreen.new(), "match": MatchScreen.new(), "connecting": waiting, "joining": waiting, "room": waiting, "queue": waiting}
-	for screen: Screen in [_screens["hub"], _screens["match"], waiting]:
+	_screens = {"hub": HubScreen.new(), "match": MatchScreen.new(), "connecting": waiting, "joining": waiting, "room": waiting, "queue": waiting, "intro": _intro}
+	# Each one goes behind the previous, so the intro covers them all.
+	for screen: Screen in [_intro, _screens["hub"], _screens["match"], waiting]:
 		screen.asked.connect(_on_asked)
 		add_child(screen)
 		move_child(screen, 0)
 	bar.invite = _page.invite()
+	if _page.reduced_motion():
+		_intro.duration = 0
+	elif bar.invite or _net.tokens.read():
+		_intro.duration = IntroScreen.SHORT_MS
+	_intro.entered.connect(_on_entered)
 	_net.welcomed.connect(_on_welcomed)
 	_net.received.connect(_on_received)
 	_net.rtt_measured.connect(func(ms: int) -> void: _test_state["rtt"] = ms)
@@ -52,34 +53,55 @@ func _ready() -> void:
 	_net.start(_server_url(), str(ProjectSettings.get_setting("application/config/version")))
 
 
-## Phones: uneven pixels are better than a small picture with black bars.
+## The scenery goes on past the game area, instead of black bars. web/shell.html computes the same for its sky.
 func _fill_screen() -> void:
 	var window := get_window()
-	window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
-	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	if DisplayServer.is_touchscreen_available():
+		# Phones: uneven pixels are better than a small picture.
+		window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+		window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
+		return
+	# Whole scales leave bars even when asked to expand, so the view is made as big as the window.
+	var fit := Vector2(window.size) / Screen.SIZE
+	var wanted := Vector2i(Vector2(window.size) / maxf(1.0, floorf(minf(fit.x, fit.y)))).max(Vector2i(Screen.SIZE))
+	if window.content_scale_size != wanted:
+		window.content_scale_size = wanted
 
 
 func _center_game() -> void:
+	_fill_screen()
 	var view := get_viewport_rect().size
 	position = ((view - Screen.SIZE) / 2.0).floor()
 	_test_state["view"] = [view.x, view.y]
 
 
+## Inside the bar. Placeholder until the final art.
 func _draw() -> void:
-	for star in _stars:
-		draw_rect(Rect2(star.x, star.y, 1, 1), Color(1, 1, 1, star.z))
+	var area := Rect2(StarrySky.AREA)
+	draw_rect(area, WALL)
+	for x in range(int(area.position.x), int(area.end.x), 40):
+		draw_rect(Rect2(x, area.position.y, 1, area.size.y), PLANK)
+	draw_rect(Rect2(area.position.x, 336, area.size.x, area.end.y - 336), FLOOR)
+	draw_rect(Rect2(area.position.x, 336, area.size.x, 2), FLOOR.lightened(0.15))
+
+
+func _screen_name() -> String:
+	return bar.screen() if _intro.is_done() else "intro"
 
 
 func _process(_delta: float) -> void:
 	var now: int = clock.call()
+	_intro.refresh(bar, now)
 	var current: Screen = _screens[bar.screen()]
+	var inside := _intro.is_done() or _intro.is_opening()
 	for screen: Screen in _screens.values():
-		screen.visible = screen == current
+		screen.visible = inside and screen == current
+	_intro.visible = not _intro.is_done()
 	current.refresh(bar, now)
 	_notice.text = _notice_text(now)
 	if _dev_version:
 		_build.text = Strings.DEV % [_dev_version, _test_state["rtt"]]
-	if bar.screen() == "room" and _online:
+	if _screen_name() == "room" and _online:
 		_page.share(bar.room["code"], _on_page(Rect2(position + WaitScreen.SHARE_RECT.position, WaitScreen.SHARE_RECT.size)))
 	else:
 		_page.share("")
@@ -113,16 +135,32 @@ func _on_welcomed(data: Dictionary) -> void:
 	_test_state["status"] = "welcome"
 	if data["env"] == "development":
 		_dev_version = data["version"]
+	var problem := _page.take_error()
+	if problem:
+		_net.send("CLIENT_ERROR", {"code": "page", "message": problem})
+	# Reloading in the middle of something goes straight back to it: the clock may be running.
+	if data["place"] != "hub":
+		_intro.finish()
 	_on_received("WELCOME", data)
+	# The link was used and its match is gone: reloading must not try to enter again.
+	if data["place"] == "hub" and not bar.invite:
+		_page.clear_invite()
 
 
 func _on_received(type: String, data: Dictionary) -> void:
 	var had_invite := bar.invite != ""
 	for answer: Array in bar.apply(type, data, clock.call()):
-		_net.send(answer[0], answer[1])
+		# Until the first touch nobody is looking, and the time of a turn would run.
+		if answer[0] != "JOIN_ROOM" or not _intro.is_waiting():
+			_net.send(answer[0], answer[1])
 	# The link keeps the code until it is of no use, in case the page is opened in another browser.
 	if had_invite and not bar.invite and not bar.table:
 		_page.clear_invite()
+
+
+func _on_entered() -> void:
+	if bar.invite:
+		_net.send("JOIN_ROOM", {"code": bar.invite})
 
 
 func _on_lost() -> void:
@@ -146,6 +184,12 @@ func _on_asked(type: String, data: Dictionary) -> void:
 		"leave":
 			_leave()
 		_:
+			var now: int = clock.call()
+			if _asked == [type, data] and now - _asked_at < REPEAT_MS:
+				return
+			_asked = [type, data]
+			_asked_at = now
+			bar.leaving = false
 			_net.send(type, data)
 
 
@@ -153,6 +197,7 @@ func _join(text: String) -> void:
 	if not _online:
 		return
 	bar.invite = text.strip_edges().to_upper()
+	bar.leaving = false
 	if bar.invite:
 		_net.send("JOIN_ROOM", {"code": bar.invite})
 
@@ -167,6 +212,7 @@ func _leave() -> void:
 		_net.send("LEAVE_ROOM")
 	elif bar.queue:
 		_net.send("LEAVE_QUEUE")
+	_asked = []
 	bar.leave()
 	_page.clear_invite()
 
@@ -176,12 +222,12 @@ func _publish() -> void:
 	if not OS.is_debug_build() or not OS.has_feature("web"):
 		return
 	var buttons := {}
-	for button: Button in _screens[bar.screen()].find_children("*", "Button", true, false):
+	for button: Button in _screens[_screen_name()].find_children("*", "Button", true, false):
 		if button.visible and not button.disabled:
 			var center := _on_page(button.get_global_rect()).get_center()
 			buttons[button.name] = [center.x, center.y]
 	_test_state.merge({
-		"user": bar.user_id, "name": bar.user_name, "screen": bar.screen(), "notice": _notice.text, "buttons": buttons,
+		"user": bar.user_id, "name": bar.user_name, "screen": _screen_name(), "notice": _notice.text, "buttons": buttons,
 		"code": bar.room.get("code", ""), "match": bar.table.id if bar.table else "",
 		"over": bar.table.over if bar.table else {}, "phase": bar.table.phase if bar.table else "",
 	}, true)

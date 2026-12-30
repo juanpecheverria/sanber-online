@@ -9,6 +9,7 @@ import type { Config } from './config.ts';
 import { clientIp, IpGuard, RateLimiter } from './limits.ts';
 import type { Client, Lobby, Send } from './lobby.ts';
 import type { Log } from './log.ts';
+import type { Count } from './metrics.ts';
 import type { Sessions, User } from './sessions.ts';
 import { SETTINGS } from './settings.ts';
 
@@ -39,10 +40,11 @@ interface Services {
   sessions: Sessions;
   lobby: Lobby;
   log: Log;
+  count: Count;
   isAllowedOrigin: (origin: string | undefined) => boolean;
 }
 
-export function attachWebSocket(server: Server, { config, sessions, lobby, log, isAllowedOrigin }: Services) {
+export function attachWebSocket(server: Server, { config, sessions, lobby, log, count, isAllowedOrigin }: Services) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
   const alive = new WeakSet<WebSocket>();
   let pingedAt = 0;
@@ -114,6 +116,7 @@ export function attachWebSocket(server: Server, { config, sessions, lobby, log, 
         const session = sessions.open(msg.d.token, msg.d.name);
         user = session.user;
         record('hello', { version: msg.d.client, new_user: session.token !== undefined });
+        count('session_start', { userId: user.id });
         send('WELCOME', { ...session, server_time: Date.now(), env: config.env, version: config.version, place: lobby.placeOf(user.id) });
         return lobby.connect(user, client);
       }
@@ -130,8 +133,9 @@ export function attachWebSocket(server: Server, { config, sessions, lobby, log, 
           return send('NAME_SET', { name });
         }
         case 'CLIENT_ERROR':
-          if (ips.canReport(ip, Date.now())) record('client_error', { code: msg.d.code, reason: msg.d.message.slice(0, MAX_CLIENT_ERROR) });
-          return;
+          if (!ips.canReport(ip, Date.now())) return;
+          count('client_error', { userId: user.id, matchId: lobby.where(user.id).match_id });
+          return record('client_error', { code: msg.d.code, reason: msg.d.message.slice(0, MAX_CLIENT_ERROR) });
         case 'CLIENT_LOG': {
           const now = Date.now();
           if (!ips.canReport(ip, now)) return;

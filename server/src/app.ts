@@ -6,6 +6,7 @@ import { openDatabase } from './db.ts';
 import { createHandler } from './http.ts';
 import { createLobby } from './lobby.ts';
 import { openLog } from './log.ts';
+import { createMetrics } from './metrics.ts';
 import { createResults } from './results.ts';
 import { createSessions } from './sessions.ts';
 import { SETTINGS } from './settings.ts';
@@ -14,11 +15,12 @@ import { attachWebSocket } from './ws.ts';
 export async function startApp(config: Config) {
   const db = openDatabase(config.dbFile);
   const { log, close: closeLog } = openLog(config.logDir);
-  const lobby = createLobby({ results: createResults(db), log });
+  const count = createMetrics(db);
+  const lobby = createLobby({ results: createResults(db), log, count });
   const server = createServer(createHandler(config.webDir, () => ({ ok: true, version: config.version, connections: sockets.count() })));
   let origins = new Set(config.allowedOrigins);
   const sockets = attachWebSocket(server, {
-    config, log, lobby, sessions: createSessions(db),
+    config, log, lobby, count, sessions: createSessions(db),
     isAllowedOrigin: (origin) => origin !== undefined && origins.has(origin),
   });
   server.listen(config.port, config.host);

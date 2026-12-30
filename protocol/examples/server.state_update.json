@@ -1,1 +1,1 @@
-{"v":1,"t":"STATE_UPDATE","seq":2,"d":{"match_id":"6b0f1c1e-3a55-4a0e-9a51-0d6f4f1f7a10","phase":"ACTIVE","match_time":1000,"state":{"turn":1,"score":[1,0],"timeouts":[0,0],"turn_ends_at":16000},"events":[{"type":"flip","seat":0,"picked":"heads","side":"heads","hit":true}]}}
+{"v":1,"t":"STATE_UPDATE","seq":2,"d":{"match_id":"6b0f1c1e-3a55-4a0e-9a51-0d6f4f1f7a10","phase":"ACTIVE","match_time":1000,"server_time":1767000000000,"state":{"turn":1,"score":[1,0],"timeouts":[0,0],"turn_ends_at":16000},"events":[{"type":"flip","seat":0,"picked":"heads","side":"heads","hit":true}]}}

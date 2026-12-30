@@ -23,6 +23,7 @@
     "test:docker": "node tools/test-docker.mjs",
     "measure": "npm run build && node tools/measure.mjs",
     "logs": "node --env-file-if-exists=.env tools/logs.mjs",
+    "stats": "node --env-file-if-exists=.env tools/stats.mjs",
     "verify": "node tools/verify.mjs",
     "verify:full": "node tools/verify-full.mjs",
     "shots": "node tools/shots.mjs",

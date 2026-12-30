@@ -15,6 +15,15 @@ func clear_invite() -> void:
 		_js().clearInvite()
 
 
+func reduced_motion() -> bool:
+	return _on() and bool(_js().reducedMotion())
+
+
+## What failed in the page before this visit, only once.
+func take_error() -> String:
+	return str(_js().takeError()) if _on() else ""
+
+
 func ask(title: String, value: String, max_length: int, done: Callable) -> void:
 	if not _on():
 		return

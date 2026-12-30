@@ -3,6 +3,8 @@ class_name Bar
 
 const NOTICE_MS := 7000
 const FLIP_MS := 900
+## A slower answer was waiting in a hidden tab, and says nothing about the clock.
+const MAX_RTT_MS := 3000
 
 
 class Table:
@@ -58,6 +60,8 @@ var room := {}
 var table: Table
 ## A code we asked to enter, until the server answers.
 var invite := ""
+## The player left, and a match that was already on its way has to be left too.
+var leaving := false
 var notice := ""
 var notice_until := 0
 ## Server time minus local time.
@@ -85,7 +89,8 @@ func apply(type: String, data: Dictionary, now: int) -> Array:
 		"WELCOME":
 			return _enter(data, now)
 		"HEARTBEAT":
-			_offset = int(data["server_time"]) - (int(data["client_time"]) + now) / 2
+			if now - int(data["client_time"]) <= MAX_RTT_MS:
+				_offset = int(data["server_time"]) - (int(data["client_time"]) + now) / 2
 		"NAME_SET":
 			user_name = data["name"]
 		"LOBBY_STATE":
@@ -101,6 +106,8 @@ func apply(type: String, data: Dictionary, now: int) -> Array:
 			room = {"code": data["code"], "game": data["game"]}
 			if invite == data["code"]:
 				invite = ""
+		"MATCH_FOUND" when leaving:
+			return [["LEAVE_MATCH", {"match_id": data["match_id"]}]]
 		"MATCH_FOUND":
 			_sit(data, now)
 		"STATE_UPDATE" when _is_mine(data):
@@ -128,6 +135,7 @@ func apply(type: String, data: Dictionary, now: int) -> Array:
 func leave() -> void:
 	_leave_all()
 	invite = ""
+	leaving = true
 
 
 func tell(text: String, now: int) -> void:
@@ -141,6 +149,7 @@ func _enter(data: Dictionary, now: int) -> Array:
 	_offset = int(data["server_time"]) - now
 	var place: String = data["place"]
 	var answers := []
+	leaving = false
 	if invite:
 		answers.append(["JOIN_ROOM", {"code": invite}])
 	elif queue and place == "hub":
@@ -149,6 +158,8 @@ func _enter(data: Dictionary, now: int) -> Array:
 		return answers
 	queue = {}
 	if place != "room":
+		if room and place == "hub" and not invite:
+			tell(Strings.ROOM_GONE, now)
 		room = {}
 	if place != "match" and table:
 		# If the server knows how it ended, that arrives next and replaces this.
@@ -182,7 +193,8 @@ func _update(data: Dictionary, now: int) -> void:
 	table.phase = data["phase"]
 	table.state = data["state"]
 	table.match_time = int(data["match_time"])
-	table.updated_at = now
+	# A hidden tab reads it late, but the turn was already running.
+	table.updated_at = mini(now, int(data["server_time"]) - _offset)
 	for event: Dictionary in data["events"]:
 		if event.get("type") == "flip":
 			table.flip = event

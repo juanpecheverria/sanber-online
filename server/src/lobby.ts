@@ -4,6 +4,7 @@ import { coinMode } from './game/coin.ts';
 import { other, type GameEvent, type GameMode, type Seat } from './game/mode.ts';
 import type { Log, LogData } from './log.ts';
 import { Match, type MatchEvent } from './match.ts';
+import type { Count } from './metrics.ts';
 import { suggestName } from './names.ts';
 import type { Results } from './results.ts';
 import type { User } from './sessions.ts';
@@ -19,7 +20,7 @@ export interface Client {
   replaced: () => void;
 }
 
-interface Player { user: User; client: Client | null; hidden: boolean; lastSeen: number; place: Place | null; missed: Missed | null }
+interface Player { user: User; client: Client | null; hidden: boolean; lastSeen: number; place: Place | null; missed: Missed | null; lastTable: string }
 /** How a match ended, for somebody who was not there to see it. */
 interface Missed { told: ServerData<'GAME_OVER'>; until: number }
 /** A player is in one place at a time: entering another leaves the previous one. */
@@ -50,13 +51,14 @@ const GAMES: Game[] = ['coin', 'pool', 'pingpong'];
 export interface LobbyOptions {
   results: Results;
   log: Log;
+  count?: Count;
   now?: () => number;
   modes?: Partial<Record<Game, GameMode<any, any, any>>>;
   rules?: typeof SETTINGS.lobby;
 }
 
 /** Rooms, queue, matches and rematches. It does not know which game is played, nor about sockets. */
-export function createLobby({ results, log, now = Date.now, modes = { coin: coinMode() }, rules = SETTINGS.lobby }: LobbyOptions) {
+export function createLobby({ results, log, count = () => {}, now = Date.now, modes = { coin: coinMode() }, rules = SETTINGS.lobby }: LobbyOptions) {
   const players = new Map<string, Player>();
   const rooms = new Map<string, Room>();
   const tables = new Set<Table>();
@@ -104,6 +106,7 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
     player.place = null;
     if (place?.kind === 'queue') {
       queue = queue.filter((p) => p !== player);
+      count('queue_cancel', { userId: player.user.id, game: place.game });
       player.client?.send('QUEUE_STATUS', { game: place.game, state: 'idle' });
     } else if (place) rooms.delete(place.code);
   }
@@ -116,6 +119,7 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
       const { player, knowsEnd } = table.chairs[seat];
       if (!player) continue;
       player.place = null;
+      player.lastTable = table.id;
       if (table.over && !knowsEnd) player.missed = { told: table.over.told[seat], until: now() + rules.missedMs };
       if (player !== leaver) player.client?.send('REMATCH_STATUS', { match_id: table.id, accepted: table.accepted, open: false });
       forget(player);
@@ -133,6 +137,7 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
     log('phase', { match_id: table.id, status: 'ABORTED', reason: 'guest_replaced' });
     tables.delete(table);
     guest.place = null;
+    guest.lastTable = table.id;
     // They may be back later, and would wait forever for a match that is no longer theirs.
     guest.client?.send('GAME_OVER', { match_id: table.id, reason: 'seat_taken' });
     forget(guest);
@@ -170,13 +175,14 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
       const { player } = table.chairs[seat];
       table.match.setPresence(seat, player ? presenceOf(player) : 'online', at);
     }
+    count('game_start', { matchId: table.id, game });
     writeEvents(table, table.match.drain());
     for (const seat of SEATS) sync(table, seat);
   }
 
   function sendState(table: Table, seat: Seat, events: GameEvent[]): void {
     const { match } = table;
-    toSeat(table, seat, 'STATE_UPDATE', { match_id: table.id, phase: match.phase, match_time: match.matchTime(now()), state: match.viewFor(seat), events });
+    toSeat(table, seat, 'STATE_UPDATE', { match_id: table.id, phase: match.phase, match_time: match.matchTime(now()), server_time: now(), state: match.viewFor(seat), events });
   }
 
   /** Everything a player needs to draw the table from zero. */
@@ -243,10 +249,8 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
     table.over = { closesAt: at + rules.rematchMs, told: [tell(0), tell(1)] };
     // A bot always wants another one.
     table.accepted = [!chairs[0].player, !chairs[1].player];
-    for (const seat of SEATS) {
-      chairs[seat].knowsEnd = Boolean(chairs[seat].player?.client);
-      toSeat(table, seat, 'GAME_OVER', table.over.told[seat]);
-    }
+    // Sending it is not enough: the connection may be dead. They know once they say something, see `seen`.
+    for (const seat of SEATS) toSeat(table, seat, 'GAME_OVER', table.over.told[seat]);
   }
 
   function setPresence(player: Player): void {
@@ -331,11 +335,12 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
 
     connect(user: User, client: Client): void {
       let player = players.get(user.id);
-      if (!player) players.set(user.id, player = { user, client: null, hidden: false, lastSeen: now(), place: null, missed: null });
+      if (!player) players.set(user.id, player = { user, client: null, hidden: false, lastSeen: now(), place: null, missed: null, lastTable: '' });
       if (player.client) {
         log('replaced', { user_id: user.id, ...where(user.id) });
         player.client.replaced();
       }
+      const wasAway = !player.client;
       player.user = user;
       player.client = null;
       if (player.place?.kind === 'table') {
@@ -343,6 +348,7 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
         player.place.match.advance(now());
         flush(player.place);
       }
+      if (wasAway && isPlaying(player)) count('reconnect_ok', { userId: user.id, matchId: where(user.id).match_id });
       Object.assign(player, { client, hidden: false, lastSeen: now() });
       sendCountsTo(player);
       if (player.missed) client.send('GAME_OVER', player.missed.told);
@@ -360,6 +366,7 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
       // A connection that was replaced no longer speaks for the player.
       if (!player || player.client !== client) return;
       player.client = null;
+      if (isPlaying(player)) count('disconnect', { userId, matchId: where(userId).match_id });
       if (player.place?.kind === 'queue') leavePlace(player);
       setPresence(player);
       forget(player);
@@ -369,6 +376,8 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
     seen(userId: string): void {
       const player = players.get(userId)!;
       player.lastSeen = now();
+      player.missed = null;
+      if (player.place?.kind === 'table' && player.place.over) player.place.chairs[seatOf(player.place, player)].knowsEnd = true;
       if (!player.hidden) return;
       player.hidden = false;
       log('visible', { user_id: userId, ...where(userId) });
@@ -393,6 +402,7 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
       leavePlace(player);
       player.place = { kind: 'queue', game, botAt: now() + rules.botAfterMs };
       queue.push(player);
+      count('queue_join', { userId, game });
       player.client?.send('QUEUE_STATUS', { game, state: 'waiting', bot_at: player.place.botAt });
       runQueue(now());
     },
@@ -443,6 +453,8 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
     },
 
     leaveMatch(userId: string, matchId: string): void {
+      // Not an error: the table may have closed while the message was on its way.
+      if (players.get(userId)!.lastTable === matchId) return;
       const found = tableFor(userId, matchId, 'LEAVE_MATCH');
       if (!found) return;
       found.table.match.leave(found.seat, now());
@@ -456,11 +468,13 @@ export function createLobby({ results, log, now = Date.now, modes = { coin: coin
       const { player, table, seat } = found;
       if (!table.over) return refuse(player, 'INVALID_ACTION', 'REMATCH');
       if (!accept) return closeTable(table, player);
+      if (!table.accepted[seat]) count('rematch_click', { userId, matchId, game: table.game });
       table.accepted[seat] = true;
       toBoth(table, 'REMATCH_STATUS', { match_id: table.id, accepted: table.accepted, open: true });
       if (!table.accepted.every(Boolean)) return;
       tables.delete(table);
       const [a, b] = table.chairs;
+      for (const { player: seated } of table.chairs) if (seated) seated.lastTable = table.id;
       startTable(table.game, [a.player ?? a.bot, b.player ?? b.bot], other(table.match.starter), table.room);
     },
 

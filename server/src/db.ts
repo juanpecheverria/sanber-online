@@ -40,6 +40,15 @@ export const MIGRATIONS = [
      rtt_avg INTEGER,
      PRIMARY KEY (match_id, seat)
    ) STRICT;`,
+  `CREATE TABLE events (
+     id INTEGER PRIMARY KEY,
+     type TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     user_id TEXT,
+     match_id TEXT,
+     game TEXT
+   ) STRICT;
+   CREATE INDEX events_by_type ON events (type, user_id, at);`,
 ];
 
 /** All or nothing. */

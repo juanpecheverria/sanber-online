@@ -119,7 +119,7 @@ test('a failure in the server closes that connection with a reason, and the rest
   const log = (event: string) => { events.push(event); };
   const results = { rating: () => ({ elo: 1200, gamesPlayed: 0 }), save: () => null };
   const sockets = attachWebSocket(server, {
-    config: loadConfig({}), isAllowedOrigin: () => true, log, lobby: createLobby({ results, log }),
+    config: loadConfig({}), isAllowedOrigin: () => true, log, count: () => {}, lobby: createLobby({ results, log }),
     sessions: {
       open: (token) => { if (token) throw new Error('disk full'); return { user: { id: 'u', name: 'Ana' }, token: 'x' }; },
       rename: () => null,

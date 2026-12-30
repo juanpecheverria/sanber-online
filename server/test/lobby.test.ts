@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { openDatabase } from '../src/db.ts';
 import { coinMode } from '../src/game/coin.ts';
 import { createLobby, type Client } from '../src/lobby.ts';
+import { createMetrics } from '../src/metrics.ts';
 import { createResults } from '../src/results.ts';
 import { SETTINGS } from '../src/settings.ts';
 
@@ -15,7 +16,7 @@ function bar(options: { failingSave?: boolean } = {}) {
   const results = createResults(db);
   if (options.failingSave) results.save = () => { throw new Error('disk full'); };
   const logs: any[] = [];
-  const lobby = createLobby({ results, now: () => now, log: (event, data) => { logs.push({ event, ...data }); }, modes: { coin: coinMode() } });
+  const lobby = createLobby({ results, now: () => now, count: createMetrics(db, () => now), log: (event, data) => { logs.push({ event, ...data }); }, modes: { coin: coinMode() } });
   const people: any[] = [];
   const enter = (id: string) => {
     if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) db.prepare('INSERT INTO users VALUES (?, ?, 1)').run(id, id);
@@ -454,4 +455,54 @@ test('lobby: says where each player is, so a page that comes back knows what to 
   assert.equal(lobby.placeOf('caro'), 'queue');
   lobby.createRoom('caro', 'coin');
   assert.equal(lobby.placeOf('caro'), 'room');
+});
+
+test('metrics: queue, cuts, returns and rematches are counted once each', () => {
+  const { lobby, db, enter, pass, table, playOut } = bar();
+  const counted = () => Object.fromEntries(db.prepare('SELECT type, count(*) AS n FROM events GROUP BY type').all().map((r) => [r.type, r.n]));
+  const { a, b, id } = table();
+  pass(1000);
+  b.out();
+  enter('beto');
+  // Another tab takes the place of the first one: nobody was cut.
+  enter('beto');
+  pass(1000);
+  assert.deepEqual(counted(), { game_start: 1, disconnect: 1, reconnect_ok: 1 });
+  playOut(a, id);
+  lobby.rematch('ana', id, true);
+  lobby.rematch('ana', id, true);
+  lobby.leaveMatch('ana', id);
+  lobby.joinQueue('ana', 'coin');
+  lobby.leaveQueue('ana');
+  lobby.leaveQueue('ana');
+  assert.deepEqual(counted(), { game_start: 1, disconnect: 1, reconnect_ok: 1, rematch_click: 1, queue_join: 1, queue_cancel: 1 });
+});
+
+test('lobby: going back to the bar after the rival left is not an error', () => {
+  const { lobby, pass, table, playOut } = bar();
+  const { a, b, id } = table();
+  pass(1000);
+  playOut(a, id);
+  lobby.leaveMatch('beto', id);
+  lobby.leaveMatch('ana', id);
+  assert.equal(a.last('ERROR'), undefined);
+  assert.equal(b.last('ERROR'), undefined);
+});
+
+test('lobby: an end sent to a dead connection is told again on coming back', () => {
+  const { lobby, enter, pass, table, playOut } = bar();
+  const { a, b, id } = table();
+  pass(1000);
+  // The phone lost the network, but the server has not noticed yet.
+  b.awake = false;
+  playOut(a, id);
+  pass(3000);
+  b.out();
+  pass(rules.rematchMs + 1000);
+  const back = enter('beto');
+  assert.equal(back.last('GAME_OVER').match_id, id);
+  // Once told, never again.
+  lobby.seen('beto');
+  back.out();
+  assert.equal(enter('beto').last('GAME_OVER'), undefined);
 });

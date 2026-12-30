@@ -17,7 +17,7 @@ func _found(id := "m1", seat := 0, now := 0) -> void:
 
 
 func _state(phase: String, turn: int, events := [], now := 0, id := "m1") -> void:
-	bar.apply("STATE_UPDATE", {"match_id": id, "phase": phase, "match_time": 1000, "events": events,
+	bar.apply("STATE_UPDATE", {"match_id": id, "phase": phase, "match_time": 1000, "server_time": 1_000_000 + now, "events": events,
 		"state": {"turn": turn, "score": [1, 0], "timeouts": [0, 0], "turn_ends_at": 16000}}, now)
 
 
@@ -125,6 +125,37 @@ func test_the_turn_clock_stops_in_a_pause() -> void:
 	_state("PAUSED", 0, [], 2500)
 	assert_eq(bar.table.ms_left(9000), 15_000)
 	assert_false(bar.table.is_my_turn())
+
+
+func test_a_state_read_late_does_not_give_time_back() -> void:
+	_welcome()
+	_found()
+	bar.apply("STATE_UPDATE", {"match_id": "m1", "phase": "ACTIVE", "match_time": 1000, "server_time": 1_002_000, "events": [],
+		"state": {"turn": 0, "score": [0, 0], "timeouts": [0, 0], "turn_ends_at": 16000}}, 12_000)
+	assert_eq(bar.table.ms_left(12_000), 5000)
+	# The same tab also reads an old heartbeat, which must not move the clock.
+	bar.apply("HEARTBEAT", {"client_time": 2000, "server_time": 1_002_000}, 12_000)
+	bar.apply("PLAYER_STATUS", {"match_id": "m1", "seat": 1, "status": "offline", "grace_until": 1_030_000}, 12_000)
+	assert_eq(bar.table.grace_until, 30_000)
+
+
+func test_leaving_also_leaves_a_match_that_was_on_its_way() -> void:
+	_welcome()
+	bar.apply("ROOM_STATE", {"code": "ABCDE", "game": "coin", "players": ["Ana"]}, 0)
+	bar.leave()
+	var found := {"match_id": "m2", "game": "coin", "seat": 0, "opponent": {"name": "Beto", "elo": 1200, "is_bot": false}}
+	assert_eq(bar.apply("MATCH_FOUND", found, 0), [["LEAVE_MATCH", {"match_id": "m2"}]])
+	assert_eq(bar.screen(), "hub")
+	_welcome("match")
+	_found("m3")
+	assert_eq(bar.screen(), "match", "after reconnecting, the server decides")
+
+
+func test_a_room_that_closed_while_away_explains_itself() -> void:
+	_welcome()
+	bar.apply("ROOM_STATE", {"code": "ABCDE", "game": "coin", "players": ["Ana"]}, 0)
+	_welcome("hub")
+	assert_eq(bar.notice, Strings.ROOM_GONE)
 
 
 func test_the_score_waits_for_the_coin() -> void:

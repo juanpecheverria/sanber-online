@@ -52,7 +52,7 @@ export const SERVER = {
   QUEUE_STATUS: { game, state: oneOf('waiting', 'idle'), bot_at: optional(finite) },
   ROOM_STATE: { code: text(16), game, players: list(text(16), 2) },
   MATCH_FOUND: { match_id: id, game, seat, opponent: object({ name: text(16), elo: integer, is_bot: bool }) },
-  STATE_UPDATE: { match_id: id, phase: oneOf('WAITING', 'ACTIVE', 'PAUSED', 'FINISHED', 'ABORTED'), match_time: finite, state: record, events: list(record, 100) },
+  STATE_UPDATE: { match_id: id, phase: oneOf('WAITING', 'ACTIVE', 'PAUSED', 'FINISHED', 'ABORTED'), match_time: finite, server_time: finite, state: record, events: list(record, 100) },
   PLAYER_STATUS: { match_id: id, seat, status: oneOf('online', 'hidden', 'offline'), grace_until: optional(finite) },
   GAME_OVER: { match_id: id, winner: optional(seat), reason: text(32), elo: optional(object({ before: integer, after: integer })) },
   REMATCH_STATUS: { match_id: id, accepted: list(bool, 2), open: bool },

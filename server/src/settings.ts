@@ -25,6 +25,8 @@ export const SETTINGS = {
     countsEveryMs: 1000,
   },
   network: { highRttMs: 300 },
+  /** Coming back within this time is the same visit. */
+  metrics: { visitMs: 30 * 60_000 },
   log: { keepDays: 14, maxBytesPerDay: 50_000_000 },
   limits: {
     /** Excesses that are only ignored. One more closes the connection. */

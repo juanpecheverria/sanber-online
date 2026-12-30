@@ -12,6 +12,8 @@ const CHANGE_NAME := "Cambiar nombre"
 const ASK_NAME := "¿Cómo te llamás? De 3 a 16 letras o números"
 const ASK_CODE := "Código de la sala"
 
+const ENTER := "Tocá para entrar"
+const ROOM_GONE := "Tu sala se cerró. Creá otra y pasá el link nuevo"
 const CONNECTING := "Conectando con el bar..."
 const RECONNECTING := "Se cortó la conexión. Volviendo a entrar..."
 const DEV := "DEV %s · %d ms"
