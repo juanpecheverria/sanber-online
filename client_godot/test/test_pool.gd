@@ -370,6 +370,41 @@ func test_with_a_finger_you_turn_the_aim_and_pull_the_bar() -> void:
 	assert_eq(_actions("shot")[0]["power"], 1.0, "all the way is still full power")
 
 
+func test_with_a_finger_you_can_pull_the_cue_itself() -> void:
+	_update("pool_before")
+	var stick := _cue() - Vector2(60, 0)
+	# Fingers are not precise, and nobody pulls perfectly straight.
+	_finger(stick + Vector2(0, 14), true)
+	_finger(stick + Vector2(-30, 20))
+	assert_gt(screen._power, 0.0)
+	assert_eq(screen._angle, 0.0, "the aim does not move while pulling")
+	_finger(stick + Vector2(0, 14))
+	_finger(stick + Vector2(0, 14), false)
+	assert_eq(asked, [], "back to where it started cancels")
+	_finger(stick, true)
+	_finger(Vector2(6, stick.y))
+	assert_eq(screen._power, 1.0, "full power fits before the edge of the screen")
+	_finger(Vector2(6, stick.y), false)
+	assert_eq(_actions("shot").size(), 1)
+
+
+func test_a_tap_on_the_cue_aims_there() -> void:
+	_update("pool_before")
+	var stick := _cue() - Vector2(60, 0)
+	_finger(stick, true)
+	_finger(stick, false)
+	assert_almost_eq(absf(screen._angle), PI, 0.0001)
+	assert_eq(asked, [])
+
+
+func test_a_finger_whose_end_was_lost_does_not_block_the_next_one() -> void:
+	_update("pool_before")
+	_finger(_cue() + Vector2(0, 100), true)
+	_finger(_cue() + Vector2(100, 50), true)
+	_finger(_cue() + Vector2(100, 50), false)
+	assert_almost_eq(screen._angle, Vector2(100, 50).angle(), 0.0001)
+
+
 func test_the_mouse_made_up_from_a_finger_is_ignored() -> void:
 	_update("pool_before")
 	var event := InputEventMouseMotion.new()

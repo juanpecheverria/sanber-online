@@ -24,6 +24,11 @@ const TOP := 32.0
 ## How far to pull for full power, and how much is still zero.
 const PULL := 120.0
 const DEAD := 5.0
+## However little room there is behind the cue, full power has to fit.
+const SHORTEST_PULL := 40.0
+const STICK_LENGTH := 130.0
+## How far from the cue a finger still grabs it.
+const STICK_REACH := 22.0
 ## Most shots are soft, so the first half of the way is for them: half of it is about a third of the power.
 const POWER_CURVE := 1.5
 const MOUSE_REACH := 12.0
@@ -68,6 +73,7 @@ var _mouse: Variant = null
 var _angle := 0.0
 var _turned_from := 0.0
 var _moved := false
+var _pull := PULL
 ## How far it was pulled, from 0 to 1.
 var _power := 0.0
 ## The cue ball where the player just left it, until the server answers.
@@ -105,6 +111,7 @@ func _init() -> void:
 	_leave.size = Vector2(106, 28)
 	_rematch.position = Vector2(183, 190)
 	_back.position = Vector2(355, 190)
+	_label(Rect2(0, 302, 64, 14), 10, HORIZONTAL_ALIGNMENT_CENTER, DIM).text = Strings.POWER
 	_banner = _label(Rect2(199, 96, 300, 34), 18)
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color(NIGHT, 0.85)
@@ -276,7 +283,7 @@ func _input(event: InputEvent) -> void:
 		_drag(_mouse)
 	elif event is InputEventScreenTouch:
 		var at: Vector2 = make_input_local(event).position
-		if event.pressed and _finger < 0:
+		if event.pressed and (_finger < 0 or event.index == _finger):
 			_finger = event.index
 			_mouse = null
 			_press(at, true)
@@ -310,11 +317,14 @@ func _press(at: Vector2, with_finger: bool) -> void:
 		# Touching anywhere else only closes it.
 		_is_choosing = false
 		_kept_at = null if with_finger else at
-	elif POWER_BAR.grow(8).has_point(at):
+	elif POWER_BAR.grow(14 if with_finger else 8).has_point(at):
 		_grab = Grab.BAR
 	elif _table.state["ball_in_hand"] and at.distance_to(_on_screen(_balls[0])) < (FINGER_REACH if with_finger else MOUSE_REACH):
 		_grab = Grab.CUE_BALL
 		_cue_ball = _balls[0]
+	elif with_finger and _is_on_stick(at):
+		_grab = Grab.PULL
+		_pull = clampf(_room_behind(at) - 8, SHORTEST_PULL, PULL)
 	elif with_finger:
 		_grab = Grab.TURN
 		_turned_from = _angle
@@ -322,19 +332,37 @@ func _press(at: Vector2, with_finger: bool) -> void:
 		if _is_on_table(at):
 			_aim_at(at)
 		_grab = Grab.PULL
+		_pull = PULL
+
+
+func _is_on_stick(at: Vector2) -> bool:
+	var back := -Vector2.from_angle(_angle)
+	var cue := _on_screen(_balls[0])
+	var tip := cue + back * BALL * 2
+	return at.distance_to(Geometry2D.get_closest_point_to_segment(at, tip, tip + back * STICK_LENGTH)) < STICK_REACH
+
+
+## From there to the edge of the screen, going away from where it aims.
+func _room_behind(at: Vector2) -> float:
+	var back := -Vector2.from_angle(_angle)
+	var room := INF
+	for axis in 2:
+		if back[axis]:
+			room = minf(room, ((SIZE[axis] if back[axis] > 0 else 0.0) - at[axis]) / back[axis])
+	return room
 
 
 func _drag(at: Vector2) -> void:
+	_moved = _moved or at.distance_to(_from) > TAP
 	match _grab:
 		Grab.PULL:
-			_power = _power_of((_from - at).dot(Vector2.from_angle(_angle)), PULL)
+			_power = _power_of((_from - at).dot(Vector2.from_angle(_angle)), _pull)
 		Grab.BAR:
 			# Pressing low leaves less room, but full power has to be there.
-			_power = _power_of(at.y - _from.y, clampf(POWER_BAR.end.y - _from.y, 40.0, PULL))
+			_power = _power_of(at.y - _from.y, clampf(POWER_BAR.end.y - _from.y, SHORTEST_PULL, PULL))
 		Grab.CUE_BALL:
 			_cue_ball = PoolTable.inside(_on_cloth(at))
 		Grab.TURN:
-			_moved = _moved or at.distance_to(_from) > TAP
 			if _moved:
 				# It turns as much as the finger does, so far from the ball it is finer, and nothing jumps.
 				var cue := _on_screen(_balls[0])
@@ -363,6 +391,8 @@ func _release(at: Vector2) -> void:
 				_shot_at = _now
 				_can_play = false
 				_act({"type": "shot", "angle": _angle, "power": pow(_power, POWER_CURVE), "spin": {"x": _spin.x, "y": _spin.y}})
+			elif grab == Grab.PULL and _mouse == null and not _moved:
+				_aim_at(at)
 			_power = 0.0
 		Grab.CUE_BALL:
 			if PoolTable.is_free(_balls, _cue_ball):
@@ -483,7 +513,7 @@ func _draw_aim() -> void:
 	draw_line(cue, contact, Color(CREAM, 0.6), 1)
 	draw_arc(contact, BALL, 0, TAU, 24, Color(CREAM, 0.8), 1)
 	var tip := cue - direction * (BALL + 4 + _power * 50)
-	draw_line(tip, tip - direction * 130, STICK, 4)
+	draw_line(tip, tip - direction * STICK_LENGTH, STICK, 4)
 	draw_line(tip, tip - direction * 4, CREAM, 4)
 
 
@@ -491,6 +521,18 @@ func _draw_power() -> void:
 	draw_rect(POWER_BAR, NIGHT)
 	draw_rect(Rect2(POWER_BAR.position, Vector2(POWER_BAR.size.x, POWER_BAR.size.y * _power)), GOLD.lerp(BAD, _power))
 	draw_rect(POWER_BAR, GOLD if _can_play else WOOD, false, 2)
+	if not _can_play:
+		return
+	# A handle, and which way it goes.
+	var middle := POWER_BAR.get_center().x
+	var top := POWER_BAR.position.y + _power * (POWER_BAR.size.y - 16)
+	if _power == 0:
+		for i in 3:
+			var y := top + 40 + i * 16
+			draw_polyline(PackedVector2Array([Vector2(middle - 8, y), Vector2(middle, y + 7), Vector2(middle + 8, y)]), Color(GOLD, 0.8 - i * 0.2), 2)
+	draw_rect(Rect2(POWER_BAR.position.x - 3, top, POWER_BAR.size.x + 6, 16), CREAM)
+	for y: float in [top + 5, top + 10]:
+		draw_line(Vector2(middle - 9, y), Vector2(middle + 9, y), WOOD, 1)
 
 
 ## The balls each player still has to pocket.

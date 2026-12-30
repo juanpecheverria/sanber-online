@@ -57,11 +57,23 @@ function choose({ balls, field: [left, top, width, height] }: Pool, view: { widt
     ?? options.find(({ angle }) => simulateShot(table, { angle, power: 1, spin: { x: 0, y: 0 } }, { record: false }).firstHit !== null)!;
 }
 
-async function shoot(page: Page, finger: boolean): Promise<void> {
+/** With a finger, by pulling the cue itself or the bar on the left. */
+async function shoot(page: Page, finger: boolean, byCue = false): Promise<void> {
   const now = await pool(page);
   const { at, back } = choose(now, page.viewportSize()!);
   if (!finger) return drag(page, false, [at, back]);
   await drag(page, true, [at]);
+  if (byCue) {
+    const { angle, balls, field: [left, top, wide] } = await pool(page);
+    const scale = wide / 1.98;
+    const view = page.viewportSize()!;
+    const behind = (units: number): Spot => {
+      const away = (units / SCALE) * scale;
+      const inside = (value: number, max: number) => Math.min(max - 3, Math.max(3, value));
+      return [inside(left + balls[0]![0] * scale - Math.cos(angle) * away, view.width), inside(top + balls[0]![1] * scale - Math.sin(angle) * away, view.height)];
+    };
+    return drag(page, true, [behind(40), behind(100), behind(166)]);
+  }
   const [x, y, width, height] = now.bar;
   await drag(page, true, [[x + width / 2, y + 4], [x + width / 2, y + height - 4]]);
 }
@@ -142,7 +154,7 @@ test('pool: apuntar, cancelar, tirar, cortarse en medio de un tiro, terminar y r
   const rival = shooter === ana ? beto : ana;
   await chooseSpin(shooter, finger);
   const { spin } = await pool(shooter);
-  await shoot(shooter, finger);
+  await shoot(shooter, finger, true);
   await expect.poll(async () => (await pool(rival)).rolling).toBe(true);
   expect((await lastShot(shooter)).spin, 'el efecto elegido llega al servidor').toEqual({ x: spin[0], y: spin[1] });
   await shooter.screenshot({ path: `artifacts/pool-${info.project.name}.png` });
