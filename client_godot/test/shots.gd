@@ -18,7 +18,8 @@ const POOL_AFTER := POOL_BREAK + ["pool_shot", 9000]
 const ENDED := PLAYING + [["game_over", {}]]
 
 ## Name, and what leads to that state, in order:
-## a server example (from /protocol/examples), one with changes as [name, changes], ms that go by, "lost" for a cut, or "touch".
+## a server example (from /protocol/examples), one with changes as [name, changes], ms that go by, "lost" for a cut, "touch",
+## "spin" to open the selector of pool, or "roll" to watch a shot for a second.
 ## All but the intro start inside the bar.
 const SHOTS := [
 	["intro_title", ["welcome"]],
@@ -40,9 +41,11 @@ const SHOTS := [
 	["match_lost_asked", PLAYING + [["game_over", {"winner": 1, "elo": {"before": 1200, "after": 1168}}], "rematch_status", 2000]],
 	["match_left", PLAYING + [["game_over", {"reason": "left"}], ["rematch_status", {"open": false}], 2000]],
 	["pool_my_break", POOL_BREAK],
-	["pool_rolling", POOL_BREAK + ["pool_shot", 700]],
+	["pool_choosing_spin", POOL_BREAK + ["spin"]],
+	["pool_rolling", POOL_BREAK + ["pool_shot", "roll"]],
 	["pool_rival_turn", POOL_AFTER],
 	["pool_ball_in_hand", POOL_AFTER + ["pool_foul"]],
+	["pool_banner", POOL_AFTER + ["pool_foul", "roll"]],
 	["pool_won", POOL_AFTER + [["game_over", {"reason": "eight"}], ["rematch_status", {"accepted": [false, true]}]]],
 	["old_version", ["error"]],
 ]
@@ -95,6 +98,16 @@ func _draw_state(steps: Array, with_intro: bool) -> Image:
 			_now += step
 		elif step is String and step == "lost":
 			net.lost.emit()
+		elif step is String and step == "spin":
+			# The first frame of a turn puts it back in the centre.
+			for i in 2:
+				await process_frame
+			game._screens["pool"]._is_choosing = true
+			game._screens["pool"]._spin = Vector2(0.3, -0.25)
+		elif step is String and step == "roll":
+			for i in 60:
+				_now += 16
+				await process_frame
 		elif step is String and step == "touch":
 			game._intro.touch(_now)
 		elif step is String and (step as String).begins_with("pool"):

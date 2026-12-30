@@ -120,6 +120,25 @@ test('physics: keyframes go forward in time, end where the balls end, and only f
   }
 });
 
+test('physics: keyframes tell how each ball turns: with the effect at first, rolling later, and still at the end', () => {
+  const start: Balls = [{ x: 0.4, y: 0.3 }];
+  const first = simulateShot(start, shot(0, 0.5, 0.3, -0.4)).keyframes[0]![0]!;
+  assert.ok(first[4] < -50, `hit below the centre it turns backwards: ${first[4]}`);
+  assert.ok(first[5] < -50, `hit on the right it turns to the left, as seen from above: ${first[5]}`);
+  const path = simulateShot(start, shot(0.2, 0.1)).keyframes[0]!;
+  let rolling = 0;
+  for (const [i, [at, x, y, wx, wy]] of path.entries()) {
+    const next = path[i + 1];
+    // Far from the hit and from the cushions, it turns as much as it advances.
+    if (!next || at < 500 || x < 0.1 || x > L - 0.1 || y < 0.1 || y > W - 0.1 || next[0] - at < 150) continue;
+    const seconds = (next[0] - at) / 1000;
+    const [vx, vy] = [(next[1] - x) / seconds, (next[2] - y) / seconds];
+    if (Math.abs(wy * R - vx) < 0.05 && Math.abs(wx * R + vy) < 0.05) rolling++;
+  }
+  assert.ok(rolling >= 3, `${rolling} stretches rolling`);
+  assert.deepEqual(path.at(-1)!.slice(3), [0, 0, 0]);
+});
+
 test('physics: drawing straight lines between keyframes stays within 1 mm of the real path', () => {
   const played = shot(0.4, 0.5, 0, -0.5);
   const seen: { x: number; y: number }[] = [];

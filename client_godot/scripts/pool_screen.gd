@@ -2,14 +2,22 @@ class_name PoolScreen
 extends TableScreen
 ## A match of pool: draws the table, plays the shots back and lets you aim.
 
-## What is being dragged: the cue, the power bar, the cue ball, or the aim (only with a finger).
-enum Grab { NONE, PULL, BAR, CUE_BALL, TURN }
+## What is being dragged: the cue, the power bar, the cue ball, the aim (only with a finger), the point the tip hits,
+## or that same point from anywhere (with the right button).
+enum Grab { NONE, PULL, BAR, CUE_BALL, TURN, TIP, FAR_TIP }
 
 const PIXELS_PER_METRE := 272.0
 const ORIGIN := Vector2(80, 47)
 const BALL := PoolTable.RADIUS * PIXELS_PER_METRE
 const FIELD := Rect2(ORIGIN, Vector2(PoolTable.LENGTH, PoolTable.WIDTH) * PIXELS_PER_METRE)
-const POWER_BAR := Rect2(14, 60, 36, 240)
+const POWER_BAR := Rect2(14, 104, 36, 196)
+## The cue ball that opens the selector, and the big one inside it.
+const SPIN_BUTTON := Vector2(32, 72)
+const SPIN_BUTTON_SIZE := 20.0
+const BIG_BALL := Vector2(172, 183)
+const BIG_BALL_SIZE := 70.0
+## After choosing the spin the mouse is somewhere else. Until it moves this much, the aim stays.
+const KEEP_AIM := 10.0
 const END_PANEL := Rect2(149, 110, 400, 140)
 ## Above this there are only names and buttons.
 const TOP := 32.0
@@ -22,12 +30,24 @@ const FINGER_REACH := 26.0
 const TAP := 5.0
 ## The server answers sooner. Past this, the shot was lost and can be tried again.
 const ANSWER_MS := 1500
+const FALL_MS := 260.0
+const BANNER_MS := 1500
+const BANNER_FADE_MS := 250.0
+## Between two frames. After a hidden tab there is nothing to catch up with.
+const MAX_FRAME_MS := 50
+## Radians per second. Faster than this, a ball seems to flicker instead of turning.
+const MAX_TURNING := 60.0
+## Half the angle of what is painted on each ball. From any side, stripes show much more white than solids.
+const SPOT := 0.38
+const DOT := 0.25
+const STRIPE_CAP := 1.0
 
 const CLOTH := Color("2f7d4f")
 const CUSHION := Color("245f3d")
 const HOLE := Color("0c0a10")
 const STICK := Color("d9a866")
 const BAD := Color("d9483b")
+const MARK := Color("d98a7a")
 const COLORS: Array[Color] = [
 	Color("f2c230"), Color("2d5fd0"), Color("d9362e"), Color("7a3fa8"), Color("ef7d22"), Color("1fa36a"), Color("8a2a2a"), Color("17151c"),
 ]
@@ -52,6 +72,20 @@ var _placed_on := {}
 var _placed_at := -ANSWER_MS
 var _shot_on := {}
 var _shot_at := -ANSWER_MS
+## Where the tip hits, in radii: x to the right of the shooter, y up.
+var _spin := Vector2.ZERO
+var _spin_from := Vector2.ZERO
+var _is_choosing := false
+## The turn it was chosen for.
+var _spin_turn := -1
+var _kept_at: Variant = null
+## How each ball is turned. Only for the eyes: with "reduce motion" they stay still.
+var _turned: Array[Basis] = []
+var _drawn_at := 0
+var is_calm := false
+var _banner: Label
+var _banner_at := -BANNER_MS
+var _told_turn := -1
 
 
 func _init() -> void:
@@ -67,6 +101,18 @@ func _init() -> void:
 	_leave.size = Vector2(106, 28)
 	_rematch.position = Vector2(183, 190)
 	_back.position = Vector2(355, 190)
+	_banner = _label(Rect2(199, 96, 300, 34), 18)
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(NIGHT, 0.85)
+	_banner.add_theme_stylebox_override("normal", box)
+	_banner.visible = false
+	_reset_balls()
+
+
+func _reset_balls() -> void:
+	_turned.clear()
+	for id in 16:
+		_turned.append(Basis.IDENTITY)
 
 
 func _align(align: HorizontalAlignment) -> void:
@@ -87,7 +133,13 @@ func _is_busy() -> bool:
 func refresh(bar: Bar, now: int) -> void:
 	if not _table or _table.id != bar.table.id:
 		_angle = 0.0
+		_spin_turn = -1
+		_told_turn = -1
+		_banner_at = now - BANNER_MS
+		_reset_balls()
 	super(bar, now)
+	_turn_balls()
+	_start_turn()
 	var shown := _table.shown(now)
 	var on_table: Array = shown.get("balls", [])
 	_balls = PoolTable.during(_table.shot, on_table, now - _table.shot_at) if _is_busy() else PoolTable.points(on_table)
@@ -95,17 +147,56 @@ func refresh(bar: Bar, now: int) -> void:
 	if not _can_play:
 		_grab = Grab.NONE
 		_power = 0.0
+		_is_choosing = false
 	else:
 		if _grab == Grab.CUE_BALL or _is_waiting(_placed_on, _placed_at):
 			_balls[0] = _cue_ball
-		if _grab == Grab.NONE and _mouse != null and _is_on_table(_mouse):
+		if _kept_at != null and (_mouse == null or _mouse.distance_to(_kept_at) > KEEP_AIM):
+			_kept_at = null
+		if _grab == Grab.NONE and not _is_choosing and _mouse != null and _is_on_table(_mouse):
 			_aim_at(_mouse)
+	_show_banner()
 	var open: bool = shown.get("groups") == null
 	for label in _groups:
 		label.text = Strings.OPEN_TABLE if open and not _balls.is_empty() else ""
 	for i in 2:
 		var is_turn: bool = not _has_ended() and int(shown.get("turn", -1)) == (_table.seat if i == 0 else 1 - _table.seat)
 		_names[i].add_theme_color_override("font_color", GOLD if is_turn else CREAM)
+
+
+## The spin is for one shot only. Moving the cue ball or a pause do not start another turn.
+func _start_turn() -> void:
+	var start := int(_table.state.get("turn_starts_at", -1))
+	if start != _spin_turn:
+		_spin_turn = start
+		_spin = Vector2.ZERO
+		_is_choosing = false
+
+
+func _turn_balls() -> void:
+	var elapsed := clampi(_now - _drawn_at, 0, MAX_FRAME_MS) / 1000.0
+	_drawn_at = _now
+	if is_calm or not _is_busy():
+		return
+	for id in _turned.size():
+		var turning := PoolTable.turning(_table.shot["keyframes"][id], _now - _table.shot_at)
+		if turning:
+			_turned[id] = (Basis(turning.normalized(), minf(turning.length(), MAX_TURNING) * elapsed) * _turned[id]).orthonormalized()
+
+
+## Tells whose turn it is when it changes, without getting in the way.
+func _show_banner() -> void:
+	if not _is_busy() and _table.phase == "ACTIVE" and _table.over.is_empty():
+		var turn := int(_table.state["turn"])
+		if turn != _told_turn:
+			_told_turn = turn
+			_banner_at = _now
+			var text := Strings.BANNER_MINE if turn == _table.seat else Strings.BANNER_RIVAL % _table.rival
+			_banner.text = text if _table.foul.is_empty() else Strings.BANNER_FOUL % text
+			_banner.add_theme_color_override("font_color", CREAM if _table.foul.is_empty() else Color("ff8a70"))
+	var shown := _now - _banner_at
+	_banner.visible = shown < BANNER_MS and _grab == Grab.NONE and not _is_choosing and not _is_busy() and _table.over.is_empty()
+	_banner.modulate.a = 1.0 if is_calm else clampf(minf(shown, BANNER_MS - shown) / BANNER_FADE_MS, 0.0, 1.0)
 
 
 ## Nothing new came since we sent something.
@@ -138,6 +229,8 @@ func _show_turn() -> void:
 
 
 func _hint() -> String:
+	if _is_choosing or _grab == Grab.FAR_TIP:
+		return Strings.SPIN_HELP
 	var parts: Array[String] = []
 	if not _table.foul.is_empty():
 		var texts := Strings.MY_FOUL if int(_table.foul["seat"]) == _table.seat else Strings.RIVAL_FOUL
@@ -163,6 +256,17 @@ func _input(event: InputEvent) -> void:
 			_press(at, false)
 		else:
 			_release(at)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		var at: Vector2 = make_input_local(event).position
+		_mouse = at
+		if event.pressed and _can_play and _grab in [Grab.NONE, Grab.FAR_TIP]:
+			_grab = Grab.FAR_TIP
+			_from = at
+			_spin_from = _spin
+		elif not event.pressed and _grab == Grab.FAR_TIP:
+			_drag(at)
+			_grab = Grab.NONE
+			_kept_at = at
 	elif event is InputEventMouseMotion:
 		_mouse = make_input_local(event).position
 		_drag(_mouse)
@@ -188,12 +292,21 @@ func _is_on_table(at: Vector2) -> bool:
 
 
 func _press(at: Vector2, with_finger: bool) -> void:
-	if not _can_play or at.y < TOP:
+	if not _can_play or at.y < TOP or _grab == Grab.FAR_TIP:
 		return
 	_from = at
 	_power = 0.0
 	_moved = false
-	if POWER_BAR.grow(8).has_point(at):
+	if at.distance_to(SPIN_BUTTON) < SPIN_BUTTON_SIZE + 4:
+		_is_choosing = not _is_choosing
+	elif _is_choosing and at.distance_to(BIG_BALL) < BIG_BALL_SIZE + 6:
+		_grab = Grab.TIP
+		_drag(at)
+	elif _is_choosing:
+		# Touching anywhere else only closes it.
+		_is_choosing = false
+		_kept_at = null if with_finger else at
+	elif POWER_BAR.grow(8).has_point(at):
 		_grab = Grab.BAR
 	elif _table.state["ball_in_hand"] and at.distance_to(_on_screen(_balls[0])) < (FINGER_REACH if with_finger else MOUSE_REACH):
 		_grab = Grab.CUE_BALL
@@ -222,9 +335,20 @@ func _drag(at: Vector2) -> void:
 				# It turns as much as the finger does, so far from the ball it is finer, and nothing jumps.
 				var cue := _on_screen(_balls[0])
 				_angle = wrapf(_turned_from + angle_difference((_from - cue).angle(), (at - cue).angle()), -PI, PI)
+		Grab.TIP:
+			_spin = _tip_at(at - BIG_BALL)
+		Grab.FAR_TIP:
+			_spin = _tip_at(at - _from + _spin_from * Vector2(BIG_BALL_SIZE, -BIG_BALL_SIZE))
+
+
+## On the screen y grows downwards, and hitting above the centre is positive.
+func _tip_at(away: Vector2) -> Vector2:
+	return (away * Vector2(1, -1) / BIG_BALL_SIZE).limit_length(PoolTable.MAX_TIP)
 
 
 func _release(at: Vector2) -> void:
+	if _grab == Grab.FAR_TIP:
+		return
 	_drag(at)
 	var grab := _grab
 	_grab = Grab.NONE
@@ -234,7 +358,7 @@ func _release(at: Vector2) -> void:
 				_shot_on = _table.state
 				_shot_at = _now
 				_can_play = false
-				_act({"type": "shot", "angle": _angle, "power": _power, "spin": {"x": 0, "y": 0}})
+				_act({"type": "shot", "angle": _angle, "power": _power, "spin": {"x": _spin.x, "y": _spin.y}})
 			_power = 0.0
 		Grab.CUE_BALL:
 			if PoolTable.is_free(_balls, _cue_ball):
@@ -252,6 +376,8 @@ func _power_of(pulled: float, reach: float) -> float:
 
 
 func _aim_at(at: Vector2) -> void:
+	if _kept_at != null and at.distance_to(_kept_at) <= KEEP_AIM:
+		return
 	var to := at - _on_screen(_balls[0])
 	if to.length() > BALL:
 		_angle = to.angle()
@@ -271,7 +397,10 @@ func report(on_page: Callable) -> Dictionary:
 		return {}
 	var field: Rect2 = on_page.call(Rect2(global_position + FIELD.position, FIELD.size))
 	var bar: Rect2 = on_page.call(Rect2(global_position + POWER_BAR.position, POWER_BAR.size))
+	var button: Vector2 = on_page.call(Rect2(global_position + SPIN_BUTTON, Vector2.ZERO)).position
+	var big: Rect2 = on_page.call(Rect2(global_position + BIG_BALL, Vector2(BIG_BALL_SIZE, 0)))
 	return {
+		"spin": [_spin.x, _spin.y], "choosing": _is_choosing, "spin_button": [button.x, button.y], "big_ball": [big.position.x, big.position.y, big.size.x],
 		"balls": _balls.map(func(b: Variant) -> Variant: return [b.x, b.y] if b != null else null),
 		"rolling": _is_busy(), "can_play": _can_play, "in_hand": _table.state["ball_in_hand"], "angle": _angle, "power": _power,
 		"field": [field.position.x, field.position.y, field.size.x, field.size.y], "bar": [bar.position.x, bar.position.y, bar.size.x, bar.size.y],
@@ -288,36 +417,56 @@ func _draw() -> void:
 	draw_rect(FIELD, CLOTH)
 	for pocket in PoolTable.pockets():
 		draw_circle(_on_screen(Vector2(pocket.x, pocket.y)), pocket.z * PIXELS_PER_METRE, HOLE)
+	if not is_calm:
+		for fall in PoolTable.falling(_table.shot, _now - _table.shot_at, FALL_MS):
+			_draw_ball(_on_screen(fall["at"]), fall["ball"], BALL * fall["left"], _turned[fall["ball"]])
 	_draw_power()
+	_draw_spin(SPIN_BUTTON, SPIN_BUTTON_SIZE, _can_play)
 	_draw_left()
 	if _can_play and _grab != Grab.CUE_BALL:
 		_draw_aim()
 	for id in _balls.size():
 		if _balls[id] != null:
-			_draw_ball(_on_screen(_balls[id]), id, BALL)
+			_draw_ball(_on_screen(_balls[id]), id, BALL, _turned[id])
 	if _can_play:
 		if _grab == Grab.CUE_BALL and not PoolTable.is_free(_balls, _cue_ball):
 			draw_arc(_on_screen(_balls[0]), BALL + 3, 0, TAU, 24, BAD, 2)
 		elif _table.state["ball_in_hand"]:
 			draw_arc(_on_screen(_balls[0]), BALL + 3, 0, TAU, 24, GOLD, 1)
+	if _is_choosing or _grab == Grab.FAR_TIP:
+		draw_circle(BIG_BALL, BIG_BALL_SIZE + 8, Color(NIGHT, 0.9))
+		_draw_spin(BIG_BALL, BIG_BALL_SIZE, true)
+		draw_arc(BIG_BALL, BIG_BALL_SIZE * PoolTable.MAX_TIP, 0, TAU, 48, Color(NIGHT, 0.35), 1)
 	if _has_ended():
 		draw_rect(END_PANEL, NIGHT)
 		draw_rect(END_PANEL, GOLD, false, 2)
 
 
-func _draw_ball(at: Vector2, id: int, radius: float) -> void:
+func _draw_ball(at: Vector2, id: int, radius: float, turned := Basis.IDENTITY) -> void:
+	var color := CREAM if id == 0 else COLORS[(id - 1) % COLORS.size()]
+	draw_circle(at, radius, color)
 	if id == 0:
-		draw_circle(at, radius, CREAM)
-		return
-	var color := COLORS[(id - 1) % COLORS.size()]
-	if id < EIGHT:
-		draw_circle(at, radius, color)
-	elif id == EIGHT:
-		draw_circle(at, radius, color)
-		draw_circle(at, radius * 0.45, CREAM)
+		# Without marks nobody would see it turn.
+		for axis: Vector3 in [turned.x, turned.y, turned.z]:
+			_draw_patch(at, radius, axis, DOT, MARK)
+	elif id <= EIGHT:
+		_draw_patch(at, radius, turned.z, SPOT, CREAM)
 	else:
-		draw_circle(at, radius, CREAM)
-		draw_rect(Rect2(at - Vector2(radius * 0.92, radius * 0.45), Vector2(radius * 1.84, radius * 0.9)), color)
+		_draw_patch(at, radius, turned.y, STRIPE_CAP, CREAM)
+
+
+## The same on both ends of the axis.
+func _draw_patch(at: Vector2, radius: float, axis: Vector3, reach: float, color: Color) -> void:
+	for end: Vector3 in [axis, -axis]:
+		var points := PoolTable.patch(end, reach)
+		if points and radius > 1:
+			draw_colored_polygon(Transform2D(0, Vector2(radius, radius), 0, at) * points, color)
+
+
+## The cue ball as the shooter sees it, with the point where the tip hits.
+func _draw_spin(at: Vector2, radius: float, is_on: bool) -> void:
+	draw_circle(at, radius, CREAM if is_on else DIM.darkened(0.4))
+	draw_circle(at + _spin * Vector2(radius, -radius), maxf(3.0, radius * 0.12), BAD if is_on else WOOD)
 
 
 func _draw_aim() -> void:

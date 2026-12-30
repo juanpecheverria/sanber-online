@@ -15,11 +15,13 @@ export type ShotEvent =
   | { at: number; type: 'ball_hit'; ball: number; other: number; speed: number }
   | { at: number; type: 'rail_hit'; ball: number; speed: number }
   | { at: number; type: 'pocket'; ball: number; pocket: number };
+/** [ms, x, y, wx, wy, wz]. The last three are how it turns, in rad/s, with z towards whoever looks: only to draw it. */
+export type Keyframe = [number, number, number, number, number, number];
 export interface ShotOutcome {
   /** Without the contacts too soft to be heard. Use `firstHit` for the rules. */
   events: ShotEvent[];
-  /** By ball: [ms, x, y] each time its path stops being a straight line. Empty if it never moved. */
-  keyframes: [number, number, number][][];
+  /** By ball, one each time its path stops being a straight line. Empty if it never moved. */
+  keyframes: Keyframe[][];
   balls: Balls;
   /** First ball touched by the cue ball. */
   firstHit: number | null;
@@ -110,7 +112,8 @@ export function simulateShot(start: Balls, shot: Shot, { table = SETTINGS.pool.p
     if (!record) return;
     const list = keyframes[b.id]!;
     if (list.at(-1)?.[0] === ms()) list.pop();
-    list.push([ms(), round(b.x, 1e4), round(b.y, 1e4)]);
+    // Adding 0 turns -0 into 0.
+    list.push([ms(), round(b.x, 1e4), round(b.y, 1e4), round(b.wx, 1) + 0, round(b.wy, 1) + 0, round(b.wz, 1) + 0]);
   };
 
   const cue = bodies.find((b) => b.id === 0);

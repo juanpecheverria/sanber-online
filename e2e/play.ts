@@ -31,7 +31,8 @@ export async function person(browser: Browser, use: object, url = DEBUG) {
   await page.addInitScript(() => {
     const w = window as any;
     w.__sockets = [];
-    w.WebSocket = class extends WebSocket { constructor(...args: [string, string[]?]) { super(...args); w.__sockets.push(this); } };
+    w.__sent = [];
+    w.WebSocket = class extends WebSocket { constructor(...args: [string, string[]?]) { super(...args); w.__sockets.push(this); } send(data: string) { w.__sent.push(data); super.send(data); } };
   });
   await page.goto(url);
   await enter(page);

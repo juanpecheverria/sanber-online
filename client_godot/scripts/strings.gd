@@ -51,8 +51,12 @@ const MY_SHOT := "Tu tiro..."
 const RIVAL_SHOT := "Tira %s..."
 const BALLS_ROLLING := "Las bolas todavía se mueven..."
 const BALL_IN_HAND := "Arrastrá la blanca adonde quieras y tirá"
-const HOW_TO_MOUSE := "Apuntá, mantené el clic, llevá el mouse hacia atrás y soltá"
-const HOW_TO_TOUCH := "Arrastrá para apuntar. Para tirar, bajá la barra y soltá"
+const HOW_TO_MOUSE := "Apuntá, mantené el clic, llevá el mouse hacia atrás y soltá. Efecto: clic derecho"
+const HOW_TO_TOUCH := "Arrastrá para apuntar. Para tirar, bajá la barra y soltá. Efecto: tocá la blanca de la izquierda"
+const SPIN_HELP := "Dónde pega el taco: arriba sigue, abajo vuelve, a los costados cambia el rebote"
+const BANNER_MINE := "Te toca"
+const BANNER_RIVAL := "Le toca a %s"
+const BANNER_FOUL := "¡Falta! %s"
 const MY_FOUL := {
 	"scratch": "Falta: metiste la blanca", "no_hit": "Falta: no tocaste ninguna bola",
 	"wrong_ball": "Falta: tocaste primero una que no era tuya", "timeout": "Se te acabó el tiempo",

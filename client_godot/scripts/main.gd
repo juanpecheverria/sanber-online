@@ -42,6 +42,7 @@ func _ready() -> void:
 	bar.invite = _page.invite()
 	if _page.reduced_motion():
 		_intro.duration = 0
+		_screens["pool"].is_calm = true
 	elif bar.invite or _net.tokens.read():
 		_intro.duration = IntroScreen.SHORT_MS
 	_intro.entered.connect(_on_entered)

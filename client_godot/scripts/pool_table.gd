@@ -8,8 +8,12 @@ const RADIUS := 0.028575
 const CORNER_RADIUS := 0.055
 const SIDE_RADIUS := 0.05
 const SIDE_DEPTH := 0.025
+## How far from the centre the tip can hit, in radii.
+const MAX_TIP := 0.5
 ## As the server allows: lets a ball touch another or a cushion.
 const SLACK := 0.000001
+const PATCH_POINTS := 16
+const SLIVER := 0.2
 
 
 ## Each one as (x, y, radius).
@@ -25,7 +29,7 @@ static func points(balls: Array) -> Array:
 	return balls.map(func(b: Variant) -> Variant: return Vector2(b["x"], b["y"]) if b != null else null)
 
 
-## Where a ball was, given its path as [ms, x, y] each time it changed.
+## Where a ball was, given its path as [ms, x, y, and how it turns] each time it changed.
 static func along(path: Array, ms: float) -> Vector2:
 	for i in path.size():
 		if ms < path[i][0]:
@@ -35,6 +39,59 @@ static func along(path: Array, ms: float) -> Vector2:
 			var from: Array = path[i - 1]
 			return Vector2(from[1], from[2]).lerp(to, (ms - from[0]) / (path[i][0] - from[0]))
 	return Vector2(path[-1][1], path[-1][2])
+
+
+## How a ball was turning, in radians per second, with z towards whoever looks.
+static func turning(path: Array, ms: float) -> Vector3:
+	for i in range(path.size() - 1, -1, -1):
+		if ms >= path[i][0]:
+			return Vector3(path[i][3], path[i][4], path[i][5])
+	return Vector3.ZERO
+
+
+## The balls going down a pocket, as {ball, at, left}: `left` goes from 1 to 0 in `duration` ms.
+static func falling(shot: Dictionary, ms: float, duration: float) -> Array[Dictionary]:
+	var balls: Array[Dictionary] = []
+	for event: Dictionary in shot.get("events", []):
+		if event["type"] != "pocket" or ms < event["at"] or ms >= event["at"] + duration:
+			continue
+		var gone: float = (ms - event["at"]) / duration
+		var pocket := pockets()[int(event["pocket"])]
+		var edge := along(shot["keyframes"][int(event["ball"])], ms)
+		balls.append({"ball": int(event["ball"]), "at": edge.lerp(Vector2(pocket.x, pocket.y), gone), "left": 1.0 - gone})
+	return balls
+
+
+## What is seen of a round patch painted on a ball of radius 1, or nothing if it is behind.
+## `axis` points to its middle, and `reach` is the angle to its border, under 90 degrees.
+static func patch(axis: Vector3, reach: float) -> PackedVector2Array:
+	# Barely past the edge it is a sliver of a fraction of a pixel, that cannot even be drawn.
+	if reach - asin(clampf(-axis.z, -1.0, 1.0)) < SLIVER:
+		return PackedVector2Array()
+	var side := axis.cross(Vector3.RIGHT if absf(axis.x) < 0.7 else Vector3.UP).normalized()
+	var up := axis.cross(side)
+	var border: Array[Vector3] = []
+	for i in PATCH_POINTS:
+		var turn := TAU * i / PATCH_POINTS
+		border.append(axis * cos(reach) + (side * cos(turn) + up * sin(turn)) * sin(reach))
+	var start := -1
+	var hidden := 0
+	for i in PATCH_POINTS:
+		if border[i].z < 0:
+			hidden += 1
+		elif border[i - 1].z < 0:
+			start = i
+	var seen := PackedVector2Array()
+	for i in PATCH_POINTS - hidden:
+		var point := border[(maxi(start, 0) + i) % PATCH_POINTS]
+		seen.append(Vector2(point.x, point.y))
+	if hidden:
+		# The rest of the border is the edge of the ball.
+		var from := seen[-1].angle()
+		var turn := angle_difference(from, seen[0].angle())
+		for i in range(0, 5):
+			seen.append(Vector2.from_angle(from + turn * i / 4.0))
+	return seen
 
 
 ## Every ball in the middle of a shot. The ones that never move are where they were before.

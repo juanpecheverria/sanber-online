@@ -6,7 +6,7 @@ import { hook, on, person, press } from './play.ts';
 const SCALE = 272;
 const PULL = 126;
 type Spot = [number, number];
-interface Pool { balls: (Spot | null)[]; rolling: boolean; can_play: boolean; angle: number; power: number; field: [number, number, number, number]; bar: [number, number, number, number] }
+interface Pool { balls: (Spot | null)[]; rolling: boolean; can_play: boolean; angle: number; power: number; field: [number, number, number, number]; bar: [number, number, number, number]; spin: Spot; choosing: boolean; spin_button: Spot; big_ball: [number, number, number] }
 const pool = async (page: Page): Promise<Pool> => (await hook(page)).pool ?? {};
 
 /** A finger. WebKit cannot drag one from here, so the page gets the same event a phone would send. */
@@ -66,6 +66,29 @@ async function shoot(page: Page, finger: boolean): Promise<void> {
   await drag(page, true, [[x + width / 2, y + 4], [x + width / 2, y + height - 4]]);
 }
 
+/** Low and to the right: with the right button, or touching the cue ball on the left. */
+async function chooseSpin(page: Page, finger: boolean): Promise<void> {
+  const { spin_button: button, big_ball: [x, y, size], field: [left, top] } = await pool(page);
+  if (finger) {
+    await drag(page, true, [button]);
+    await expect.poll(async () => (await pool(page)).choosing).toBe(true);
+    await drag(page, true, [[x, y], [x + size * 0.2, y + size * 0.3]]);
+    await drag(page, true, [button]);
+  } else {
+    const from: Spot = [left + 60, top + 60];
+    await page.mouse.move(...from);
+    await page.waitForTimeout(60);
+    await page.mouse.down({ button: 'right' });
+    await page.waitForTimeout(60);
+    await page.mouse.move(from[0] + size * 0.2, from[1] + size * 0.3);
+    await page.waitForTimeout(100);
+    await page.screenshot({ path: `artifacts/pool-spin-${test.info().project.name}.png` });
+    await page.mouse.up({ button: 'right' });
+  }
+  await expect.poll(async () => { const { spin, choosing } = await pool(page); return !choosing && Math.hypot(spin[0] - 0.2, spin[1] + 0.3) < 0.03; }, { message: 'efecto elegido' }).toBe(true);
+}
+const lastShot = (page: Page) => page.evaluate(() => (window as any).__sent.map((raw: string) => JSON.parse(raw)).filter((m: any) => m.d.action?.type === 'shot').at(-1).d.action);
+
 const near = (a: Pool['balls'], b: Pool['balls']) => a.length === 16 && a.every((ball, id) => {
   const twin = b[id]!;
   return ball && twin ? Math.hypot(ball[0] - twin[0], ball[1] - twin[1]) < 1e-3 : ball === twin;
@@ -117,8 +140,11 @@ test('pool: apuntar, cancelar, tirar, cortarse en medio de un tiro, terminar y r
 
   // The break, and the rival loses the connection while the balls roll.
   const rival = shooter === ana ? beto : ana;
+  await chooseSpin(shooter, finger);
+  const { spin } = await pool(shooter);
   await shoot(shooter, finger);
   await expect.poll(async () => (await pool(rival)).rolling).toBe(true);
+  expect((await lastShot(shooter)).spin, 'el efecto elegido llega al servidor').toEqual({ x: spin[0], y: spin[1] });
   await shooter.screenshot({ path: `artifacts/pool-${info.project.name}.png` });
   await rival.evaluate(() => (window as any).__sockets.at(-1).close());
   await expect.poll(() => rival.evaluate(() => (window as any).__sockets.length), { timeout: 15_000 }).toBe(2);
@@ -130,6 +156,7 @@ test('pool: apuntar, cancelar, tirar, cortarse en medio de un tiro, terminar y r
     const [a, b] = await Promise.all(players.map(pool)) as [Pool, Pool];
     expect(near(a.balls, b.balls), `las mismas bolas en el mismo lugar tras el tiro ${shots}`).toBe(true);
     if (!turn) break;
+    expect((await pool(turn)).spin, 'el efecto vuelve al centro').toEqual([0, 0]);
     shooter = turn;
     await shoot(shooter, finger);
     await expect.poll(async () => { const s = await hook(shooter); return s.pool.rolling || Boolean(s.over.reason); }, { message: `tiro ${shots + 1}` }).toBe(true);

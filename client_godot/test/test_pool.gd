@@ -174,6 +174,165 @@ func test_back_to_zero_cancels_and_the_right_button_does_not_shoot() -> void:
 	assert_true(screen._can_play)
 
 
+func _shot_with_spin(spin: Vector2) -> void:
+	var at := _cue() + Vector2(200, 0)
+	_mouse(at)
+	_mouse(at, true)
+	_mouse(at - Vector2(80, 0))
+	_mouse(at - Vector2(80, 0), false)
+	var shots := _actions("shot")
+	assert_eq(shots.size(), 1)
+	assert_almost_eq(Vector2(shots[0]["spin"]["x"], shots[0]["spin"]["y"]), spin, Vector2(0.001, 0.001))
+
+
+func test_the_right_button_chooses_the_spin_without_moving_the_aim() -> void:
+	_update("pool_before")
+	var at := _cue() + Vector2(200, 100)
+	_mouse(at)
+	_mouse(at, true, MOUSE_BUTTON_RIGHT)
+	_mouse(at + Vector2(0.2, 0.3) * PoolScreen.BIG_BALL_SIZE)
+	_mouse(at + Vector2(0.2, 0.3) * PoolScreen.BIG_BALL_SIZE, false, MOUSE_BUTTON_RIGHT)
+	_mouse(at + Vector2(0.2, 0.3) * PoolScreen.BIG_BALL_SIZE + Vector2(3, 0))
+	assert_almost_eq(screen._angle, Vector2(200, 100).angle(), 0.0001, "the aim stays")
+	# Down on the screen is below the centre: negative.
+	_shot_with_spin(Vector2(0.2, -0.3))
+	assert_almost_eq(_actions("shot")[0]["angle"], 0.0, 0.0001, "and moves again with the mouse")
+
+
+func test_the_spin_never_leaves_what_the_server_allows() -> void:
+	_update("pool_before")
+	for i in 40:
+		var way := Vector2.from_angle(i * 0.7) * 500
+		_mouse(Vector2(300, 180), true, MOUSE_BUTTON_RIGHT)
+		_mouse(Vector2(300, 180) + way)
+		_mouse(Vector2(300, 180) + way, false, MOUSE_BUTTON_RIGHT)
+		assert_between(sqrt(float(screen._spin.x) ** 2 + float(screen._spin.y) ** 2), 0.499, 0.5 + 0.000001)
+
+
+func test_with_a_finger_the_spin_is_chosen_from_the_button() -> void:
+	_update("pool_before")
+	_finger(PoolScreen.SPIN_BUTTON, true)
+	_finger(PoolScreen.SPIN_BUTTON, false)
+	assert_true(screen._is_choosing)
+	var up := PoolScreen.BIG_BALL + Vector2(0, -0.4 * PoolScreen.BIG_BALL_SIZE)
+	_finger(PoolScreen.BIG_BALL, true)
+	_finger(up)
+	_finger(up, false)
+	assert_almost_eq(screen._spin, Vector2(0, 0.4), Vector2(0.001, 0.001))
+	assert_true(screen._is_choosing, "it can be corrected")
+	var angle := screen._angle
+	_finger(Vector2(500, 250), true)
+	_finger(Vector2(500, 250), false)
+	assert_false(screen._is_choosing, "touching outside closes it")
+	assert_eq(screen._angle, angle, "and does not aim")
+	assert_eq(asked, [])
+	_shot_with_spin(Vector2(0, 0.4))
+
+
+func test_the_spin_goes_back_to_the_centre_on_each_turn_but_not_before() -> void:
+	_update("pool_before", {"ball_in_hand": true})
+	screen._spin = Vector2(0.3, 0.1)
+	_update("pool_before", {"ball_in_hand": true})
+	assert_eq(screen._spin, Vector2(0.3, 0.1), "placing the cue ball is the same turn")
+	_update("pool_shot", {"turn": 0})
+	_wait(_duration())
+	assert_eq(screen._spin, Vector2.ZERO, "even when the same player goes on")
+
+
+func test_the_spin_cannot_be_chosen_out_of_turn() -> void:
+	_update("pool_before", {"turn": 1})
+	_mouse(PoolScreen.SPIN_BUTTON, true)
+	_mouse(PoolScreen.SPIN_BUTTON, false)
+	assert_false(screen._is_choosing)
+	_mouse(Vector2(300, 180), true, MOUSE_BUTTON_RIGHT)
+	assert_eq(screen._grab, PoolScreen.Grab.NONE)
+
+
+func test_balls_turn_the_way_they_go() -> void:
+	_update("pool_before")
+	_update("pool_shot")
+	for i in 5:
+		_wait(16)
+	var top := screen._turned[0] * Vector3.BACK
+	var fresh := Basis(PoolTable.turning([[0.0, 0.0, 0.0, 0.0, 10.0, 0.0]], 0).normalized(), 0.3) * Vector3.BACK
+	assert_ne(screen._turned[0], Basis.IDENTITY)
+	assert_almost_eq(top.length(), 1.0, 0.001)
+	assert_gt(fresh.x, 0.0, "going right, what is on top goes right")
+	assert_eq(screen._turned[1], Basis.IDENTITY, "nobody touched it yet")
+
+
+func test_with_and_without_animations_the_balls_are_in_the_same_place() -> void:
+	var seen := []
+	for calm: bool in [false, true]:
+		now = START
+		_sit()
+		bar.table.id = "calm %s" % calm
+		bar.table.updated_at = now
+		screen.is_calm = calm
+		for step: String in ["pool_before", "pool_shot"]:
+			var data: Dictionary = {"match_id": bar.table.id, "phase": "ACTIVE", "server_time": now}.merged(fixture[step])
+			bar.apply("STATE_UPDATE", data, now)
+			screen.refresh(bar, now)
+		var places := []
+		while screen._is_busy():
+			_wait(50)
+			places.append(screen._balls)
+		seen.append(places)
+		assert_eq(screen._turned.all(func(b: Basis) -> bool: return b == Basis.IDENTITY), calm)
+	assert_gt(seen[0].size(), 50)
+	assert_eq(seen[0], seen[1])
+
+
+func test_a_pocketed_ball_shrinks_into_its_pocket() -> void:
+	var shot := {"keyframes": [[], [[0.0, 0.1, 0.1, 0, 0, 0], [100.0, 0.04, 0.04, 0, 0, 0]]], "events": [{"type": "pocket", "ball": 1.0, "at": 100.0, "pocket": 0.0}]}
+	assert_eq(PoolTable.falling(shot, 99, 200), [])
+	assert_almost_eq(PoolTable.falling(shot, 100, 200)[0]["at"], Vector2(0.04, 0.04), Vector2(0.001, 0.001))
+	var half := PoolTable.falling(shot, 200, 200)[0]
+	assert_almost_eq(half["at"], Vector2(0.02, 0.02), Vector2(0.001, 0.001))
+	assert_almost_eq(half["left"], 0.5, 0.001)
+	assert_eq(PoolTable.falling(shot, 300, 200), [])
+	assert_eq(PoolTable.falling({}, 0, 200), [], "before the first shot")
+
+
+func test_what_is_painted_on_a_ball_can_always_be_drawn_and_stays_inside() -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 1
+	var shown := 0
+	for i in 5000:
+		var axis := Vector3(random.randfn(), random.randfn(), random.randfn() * (0.05 if i % 2 else 1.0)).normalized()
+		var points := PoolTable.patch(axis, [PoolScreen.SPOT, PoolScreen.DOT, PoolScreen.STRIPE_CAP][i % 3])
+		if points.is_empty():
+			continue
+		shown += 1
+		if Geometry2D.triangulate_polygon(points).is_empty():
+			fail_test("cannot be drawn: %s" % axis)
+			return
+		for point in points:
+			if point.length() > 1.001:
+				fail_test("outside the ball: %s" % axis)
+				return
+	assert_gt(shown, 2000)
+	assert_eq(PoolTable.patch(Vector3.FORWARD, PoolScreen.SPOT).size(), 0, "behind the ball")
+
+
+func test_a_banner_tells_the_new_turn_and_the_foul_once_the_balls_stop() -> void:
+	_update("pool_before")
+	assert_eq(screen._banner.text, Strings.BANNER_MINE)
+	assert_true(screen._banner.visible)
+	_wait(PoolScreen.BANNER_MS)
+	assert_false(screen._banner.visible)
+	fixture["pool_shot"]["events"].append({"type": "foul", "seat": 0, "reason": "scratch"})
+	_update("pool_shot")
+	_wait(_duration() - 1)
+	assert_false(screen._banner.visible, "not while they roll")
+	_wait(1)
+	assert_true(screen._banner.visible)
+	assert_eq(screen._banner.text, Strings.BANNER_FOUL % (Strings.BANNER_RIVAL % "Beto"))
+	_wait(PoolScreen.BANNER_MS)
+	_update("pool_shot", {"turn": 1})
+	assert_false(screen._banner.visible, "only once")
+
+
 func test_losing_the_turn_while_pulling_does_not_shoot() -> void:
 	_update("pool_before")
 	var at := _cue() + Vector2(200, 0)
