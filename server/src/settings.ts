@@ -75,6 +75,45 @@ export const SETTINGS = {
       maxSeconds: 30,
     },
   },
+  pingpong: {
+    /** Metres and seconds. A real table, with values that come from the prototype the owner approved. */
+    physics: {
+      length: 2.74,
+      width: 1.525,
+      radius: 0.02,
+      netHeight: 0.1525,
+      /** How far the net sticks out at each side. */
+      netOverhang: 0.15,
+      /** Speed left when the net stops the ball, and when it only touches the top. */
+      netRebound: 0.08,
+      netGraze: 0.6,
+      netHop: 1,
+      floor: -0.76,
+      gravity: 9,
+      /** What a full spin does: in the air, and when it bounces. */
+      topGravity: 0.45,
+      sideAcceleration: 3.4,
+      topKick: 0.28,
+      sliceBrake: 0.6,
+      sliceBounce: 0.2,
+      sideKick: 0.5,
+      spinKept: 0.6,
+      bounce: 0.86,
+      /** Later ones do not matter. */
+      maxBounces: 4,
+      /** In screen widths per second: below `minSwing` it is a block, and from `fullSwing` on it is full power. */
+      minSwing: 0.5,
+      fullSwing: 3,
+      /** From 0 to 1, how much it corrects a shot that is almost good. The same for everybody. */
+      assist: 0.6,
+      /** Times get shorter with each hit, down to `fastest`. */
+      pace: { perHit: 0.015, fastest: 0.78 },
+      /** Shortest time from a hit until the ball gets to the other player, at the beginning of a rally. */
+      reactionMs: 700,
+      /** Distance from the edge of the table towards the net. `farSlow` is for balls slower than `slowBall`. */
+      reach: { far: 0.26, farSlow: 0.95, slowBall: 2, waits: -0.12, near: -0.36 },
+    },
+  },
   lobby: {
     tickMs: 100,
     botAfterMs: 20_000,

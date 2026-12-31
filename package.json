@@ -16,7 +16,7 @@
     "check:repo": "node tools/check-repo.mjs",
     "typecheck": "tsc -p .",
     "test:server": "node --test \"server/test/**/*.test.ts\"",
-    "test:physics": "node --test server/test/pool-physics.test.ts",
+    "test:physics": "node --test server/test/pool-physics.test.ts server/test/pingpong-physics.test.ts",
     "test:contract": "node --test server/test/contract.test.ts && npm run test:godot",
     "test:godot": "node tools/test-godot.mjs",
     "test:e2e": "npm run build:debug && npm run build && playwright test",
