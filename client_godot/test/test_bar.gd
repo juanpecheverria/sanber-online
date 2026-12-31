@@ -9,7 +9,7 @@ func before_each() -> void:
 
 
 func _welcome(place := "hub", now := 0) -> Array:
-	return bar.apply("WELCOME", {"user": {"id": "u", "name": "Ana"}, "server_time": 1_000_000 + now, "place": place}, now)
+	return bar.apply("WELCOME", {"user": {"id": "u", "name": "Ana"}, "server_time": 1_000_000 + now, "place": place, "wins": []}, now)
 
 
 func _found(id := "m1", seat := 0, now := 0) -> void:
@@ -42,9 +42,9 @@ func test_goes_from_connecting_to_the_end_of_a_match() -> void:
 
 func test_the_invitation_waits_until_the_server_answers() -> void:
 	bar.invite = "ABCDE"
-	assert_eq(_welcome(), [["JOIN_ROOM", {"code": "ABCDE"}]])
+	assert_eq(_welcome(), [["JOIN_ROOM", bar.with_gear({"code": "ABCDE"})]])
 	assert_eq(bar.screen(), "joining")
-	assert_eq(_welcome(), [["JOIN_ROOM", {"code": "ABCDE"}]], "a cut before the answer asks again")
+	assert_eq(_welcome(), [["JOIN_ROOM", bar.with_gear({"code": "ABCDE"})]], "a cut before the answer asks again")
 	_found()
 	assert_eq(bar.screen(), "match")
 	assert_eq(_welcome("match"), [], "already inside")
@@ -72,7 +72,7 @@ func test_a_cut_in_the_queue_goes_back_to_it() -> void:
 	_welcome()
 	bar.apply("QUEUE_STATUS", {"game": "coin", "state": "waiting", "bot_at": 1_020_000}, 0)
 	assert_eq(bar.queue["bot_at"], 20_000, "in local time")
-	assert_eq(_welcome(), [["JOIN_QUEUE", {"game": "coin"}]])
+	assert_eq(_welcome(), [["JOIN_QUEUE", bar.with_gear({"game": "coin"})]])
 	assert_eq(bar.screen(), "queue")
 	bar.apply("QUEUE_STATUS", {"game": "coin", "state": "idle"}, 0)
 	assert_eq(bar.screen(), "hub")
@@ -188,3 +188,23 @@ func test_every_way_to_end_has_a_text() -> void:
 		assert_ne(Strings.why({"winner": 1, "reason": reason}, 0), "", reason)
 	for reason: String in ["restart", "seat_taken", "no_show", "both_disconnected", "left", "disconnect", "too_many_disconnects"]:
 		assert_ne(Strings.why({"reason": reason}, 0), "", reason)
+
+
+func test_a_choice_that_is_closed_or_unknown_becomes_the_first_one() -> void:
+	bar.pool_wins = 5
+	bar.gear = {"table": "worn", "tool": "master"}
+	assert_eq(bar.open_gear(), {"table": "worn", "tool": "bar"})
+	for broken: Dictionary in [{}, {"table": 7.0, "tool": null}, {"table": "gold", "tool": []}]:
+		bar.gear = broken
+		assert_eq(bar.open_gear(), {"table": "back", "tool": "bar"})
+
+
+func test_the_wins_come_with_the_welcome_and_choosing_ends_when_a_match_starts() -> void:
+	bar.apply("WELCOME", {"user": {"id": "u", "name": "Ana"}, "server_time": 0, "place": "hub", "wins": [{"game": "pool", "wins": 4.0}]}, 0)
+	assert_eq(bar.pool_wins, 4)
+	bar.is_choosing_gear = true
+	assert_eq(bar.screen(), "gear")
+	bar.apply("ROOM_STATE", {"code": "ABCDE", "game": "pool", "players": ["Ana"]}, 0)
+	assert_eq(bar.screen(), "room")
+	bar.leave()
+	assert_eq(bar.screen(), "hub")

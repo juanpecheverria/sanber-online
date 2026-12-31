@@ -60,7 +60,7 @@ func _game(invite := "") -> Array:
 
 
 func _welcome(net: Net, place := "hub") -> void:
-	net._receive({"t": "WELCOME", "d": {"user": {"id": "u", "name": "Ana"}, "server_time": 1.0, "env": "test", "version": "1", "place": place}})
+	net._receive({"t": "WELCOME", "d": {"user": {"id": "u", "name": "Ana"}, "server_time": 1.0, "env": "test", "version": "1", "place": place, "wins": []}})
 
 
 func _types(socket: FakeSocket) -> Array:

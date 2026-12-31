@@ -73,7 +73,12 @@ export function coinMode(rules = SETTINGS.coin): GameMode<CoinState, CoinAction,
       };
     },
     viewFor: ({ turn, score, timeouts, turnEndsAt }) => ({ turn, score, timeouts, turn_ends_at: turnEndsAt }),
-    bot: (view, seat, random) => (view.turn === seat ? { type: 'pick', side: random < 0.5 ? 'heads' : 'tails' } : null),
+    bot: {
+      levels: 1,
+      delayMs: rules.botDelayMs,
+      canAct: (view, seat) => view.turn === seat,
+      think: (_view, _seat, _level, seed) => [{ type: 'pick', side: nextRandom(seed).value < 0.5 ? 'heads' : 'tails' }],
+    },
     hasStarted: (state) => state.flips > 0,
     result,
   };

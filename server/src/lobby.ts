@@ -1,8 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { ErrorCode, ServerData, ServerMessage } from '../../protocol/src/index.ts';
-import { coinMode } from './game/coin.ts';
-import { other, type GameEvent, type GameMode, type Seat } from './game/mode.ts';
-import { poolMode } from './game/pool.ts';
+import { other, type GameEvent, type GameMode, type Gear, type Seat, type Setup } from './game/mode.ts';
+import { createModes } from './game/modes.ts';
 import type { Log, LogData } from './log.ts';
 import { Match, type MatchEvent } from './match.ts';
 import type { Count } from './metrics.ts';
@@ -10,6 +9,7 @@ import { suggestName } from './names.ts';
 import type { Results } from './results.ts';
 import type { User } from './sessions.ts';
 import { SETTINGS } from './settings.ts';
+import type { Think } from './thinker.ts';
 
 export type Game = ServerData<'MATCH_FOUND'>['game'];
 export type Send = <T extends ServerMessage['t']>(t: T, d: ServerData<T>) => void;
@@ -26,9 +26,11 @@ interface Player { user: User; client: Client | null; hidden: boolean; lastSeen:
 interface Missed { told: ServerData<'GAME_OVER'>; until: number }
 /** A player is in one place at a time: entering another leaves the previous one. */
 type Place = Queue | Room | Table;
-interface Queue { kind: 'queue'; game: Game; botAt: number }
-interface Room { kind: 'room'; code: string; game: Game; host: Player; expiresAt: number; table: Table | null }
+interface Queue { kind: 'queue'; game: Game; gear: Gear; botAt: number }
+interface Room { kind: 'room'; code: string; game: Game; gear: Gear; host: Player; expiresAt: number; table: Table | null }
 interface Chair { player: Player | null; bot: string; elo: number; knowsEnd: boolean; rtt: { sum: number; count: number } }
+/** A bot deciding, or waiting to look like a person. `actions` is null while it thinks. */
+interface BotTurn { actsAt: number; actions: unknown[] | null }
 interface Table {
   kind: 'table';
   id: string;
@@ -37,8 +39,11 @@ interface Table {
   match: Match<any, any, any>;
   chairs: [Chair, Chair];
   room: Room | null;
+  setup: Setup;
   startedAt: number;
-  botActsAt: number | null;
+  /** Null when nobody here is a bot. */
+  botLevel: number | null;
+  botTurn: BotTurn | null;
   accepted: [boolean, boolean];
   /** Once the match is over: what each player was told, and until when a rematch can be accepted. */
   over: { closesAt: number; told: [ServerData<'GAME_OVER'>, ServerData<'GAME_OVER'>] } | null;
@@ -48,6 +53,8 @@ const SEATS = [0, 1] as const;
 /** Without letters and numbers that look alike. */
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const GAMES: Game[] = ['coin', 'pool', 'pingpong'];
+/** For the games where there is nothing to choose. */
+const NO_GEAR: Gear = { table: '', tool: '' };
 
 export interface LobbyOptions {
   results: Results;
@@ -55,11 +62,14 @@ export interface LobbyOptions {
   count?: Count;
   now?: () => number;
   modes?: Partial<Record<Game, GameMode<any, any, any>>>;
+  /** Without it, bots think right here: fine for tests, but it stops everything else. */
+  think?: Think;
   rules?: typeof SETTINGS.lobby;
 }
 
 /** Rooms, queue, matches and rematches. It does not know which game is played, nor about sockets. */
-export function createLobby({ results, log, count = () => {}, now = Date.now, modes = { coin: coinMode(), pool: poolMode() }, rules = SETTINGS.lobby }: LobbyOptions) {
+export function createLobby({ results, log, count = () => {}, now = Date.now, modes = createModes(), think, rules = SETTINGS.lobby }: LobbyOptions) {
+  const ask: Think = think ?? (({ game, view, seat, level, seed }, answer) => answer(modes[game as Game]!.bot.think(view, seat, level, seed)));
   const players = new Map<string, Player>();
   const rooms = new Map<string, Room>();
   const tables = new Set<Table>();
@@ -94,6 +104,32 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
       log('internal_error', { user_id: player.user.id, reason: (error as Error).message });
       return SETTINGS.elo.initial;
     }
+  }
+
+  function botLevelOf(player: Player, game: Game): number {
+    const { levels } = modes[game]!.bot;
+    if (levels === 1) return 1;
+    try { return results.botLevel(player.user.id, game, levels); } catch (error) {
+      console.error(error);
+      log('internal_error', { user_id: player.user.id, reason: (error as Error).message });
+      return 1;
+    }
+  }
+
+  /** Null if it could not be read. */
+  function winsOf(userId: string, game: Game): number | null {
+    try { return results.wins(userId, game); } catch (error) {
+      console.error(error);
+      log('internal_error', { user_id: userId, reason: (error as Error).message });
+      return null;
+    }
+  }
+
+  /** What a player will use, or null when they asked for something that is still closed. */
+  function gearOf(player: Player, game: Game, asked?: Gear): Gear | null {
+    const gear = modes[game]!.gear;
+    if (!gear) return NO_GEAR;
+    return !asked || gear.isOpen(asked, winsOf(player.user.id, game) ?? 0) ? asked ?? gear.first : null;
   }
 
   /** Players that are gone and hold no place are forgotten. */
@@ -145,7 +181,7 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
     return true;
   }
 
-  function startTable(game: Game, seated: [Player | string, Player | string], starter: Seat, room: Room | null): void {
+  function startTable(game: Game, seated: [Player | string, Player | string], starter: Seat, room: Room | null, setup: Setup): void {
     const at = now();
     const chair = (who: Player | string): Chair => ({
       player: typeof who === 'string' ? null : who,
@@ -155,11 +191,13 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
       rtt: { sum: 0, count: 0 },
     });
     const mode = modes[game]!;
+    const human = seated.find((who) => typeof who !== 'string');
+    const botLevel = human && seated.some((who) => typeof who === 'string') ? botLevelOf(human, game) : null;
     const table: Table = {
-      kind: 'table', id: randomUUID(), game, mode, room,
-      match: new Match({ mode, seed: randomInt(2 ** 32), starter, waitUntil: at + (room ? rules.roomTtlMs : rules.readyMs) }),
+      kind: 'table', id: randomUUID(), game, mode, room, setup,
+      match: new Match({ mode, setup, seed: randomInt(2 ** 32), starter, waitUntil: at + (room ? rules.roomTtlMs : rules.readyMs) }),
       chairs: [chair(seated[0]), chair(seated[1])],
-      startedAt: at, botActsAt: null, accepted: [false, false], over: null,
+      startedAt: at, botLevel, botTurn: null, accepted: [false, false], over: null,
     };
     tables.add(table);
     if (room) room.table = table;
@@ -170,7 +208,7 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
         // Only who spoke just now is surely there. The rest confirm it by answering MATCH_FOUND.
         if (at - player.lastSeen > rules.freshMs) player.hidden = true;
       }
-      log('match_start', { match_id: table.id, seat, game, ...(player ? { user_id: player.user.id } : { bot: true }) });
+      log('match_start', { match_id: table.id, seat, game, ...(player ? { user_id: player.user.id } : { bot: true, level: botLevel! }) });
     }
     for (const seat of SEATS) {
       const { player } = table.chairs[seat];
@@ -237,15 +275,21 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
           const { player, rtt } = chairs[seat as Seat];
           return { userId: player?.user.id ?? null, rtt: rtt.count ? Math.round(rtt.sum / rtt.count) : null };
         }) as Parameters<Results['save']>[0]['players'],
+        ...(table.botLevel !== null && table.mode.bot.levels > 1 ? { bot: { level: table.botLevel, levels: table.mode.bot.levels } } : {}),
       });
     } catch (error) {
       // The players still have to know how it ended.
       console.error(error);
       log('internal_error', { match_id: table.id, reason: (error as Error).message });
     }
+    const wins = SEATS.map((seat) => {
+      const { player } = chairs[seat];
+      return player && table.mode.gear ? winsOf(player.user.id, table.game) : null;
+    });
     const tell = (seat: Seat): ServerData<'GAME_OVER'> => ({
       match_id: table.id, reason: match.reason,
       ...(match.winner === null ? {} : { winner: match.winner }), ...(elo ? { elo: elo[seat] } : {}),
+      ...(wins[seat] == null ? {} : { wins: wins[seat] }),
     });
     table.over = { closesAt: at + rules.rematchMs, told: [tell(0), tell(1)] };
     // A bot always wants another one.
@@ -272,12 +316,26 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
   function playBot(table: Table, at: number): void {
     const seat = table.chairs[0].player ? 1 : 0;
     if (table.chairs[seat].player) return;
-    const action = table.match.phase === 'ACTIVE' ? table.mode.bot(table.match.viewFor(seat), seat, Math.random(), table.match.matchTime(at)) : null;
-    if (action === null) table.botActsAt = null;
-    else if (table.botActsAt === null) table.botActsAt = at + randomInt(rules.botDelayMs.min, rules.botDelayMs.max + 1);
-    else if (at >= table.botActsAt) {
-      table.botActsAt = null;
-      table.match.act(seat, action, at);
+    const { bot } = table.mode;
+    const view = table.match.viewFor(seat);
+    if (table.match.phase !== 'ACTIVE' || !bot.canAct(view, seat, table.match.matchTime(at))) return void (table.botTurn = null);
+    const wait = () => randomInt(bot.delayMs.min, bot.delayMs.max + 1);
+    const turn = table.botTurn;
+    if (!turn) {
+      const started: BotTurn = table.botTurn = { actsAt: at + wait(), actions: null };
+      // An answer that comes when the turn is over goes to `started`, and nobody looks at it.
+      ask({ game: table.game, view, seat, level: table.botLevel!, seed: randomInt(2 ** 32) }, (actions) => { started.actions = actions ?? []; });
+      return;
+    }
+    if (!turn.actions || at < turn.actsAt) return;
+    const action = turn.actions.shift();
+    // Nothing left and it can still act: it thinks again.
+    if (action === undefined) table.botTurn = null;
+    else {
+      const result = table.match.act(seat, action, at);
+      if (!result.ok) log('internal_error', { match_id: table.id, seat, code: result.code, reason: 'bot: invalid action' });
+      if (turn.actions.length) turn.actsAt = at + wait();
+      else table.botTurn = null;
     }
   }
 
@@ -289,7 +347,12 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
         const [first, second] = ready.splice(0, 2) as [Player, Player?];
         if (!second && at < (first.place as Queue).botAt) break;
         queue = queue.filter((p) => p !== first && p !== second);
-        startTable(game, [first, second ?? suggestName()], randomInt(2) as Seat, null);
+        const mine = (first.place as Queue).gear;
+        const { first: start = NO_GEAR, easier } = modes[game]!.gear ?? {};
+        const theirs = second ? (second.place as Queue).gear : { ...start, table: mine.table };
+        startTable(game, [first, second ?? suggestName()], randomInt(2) as Seat, null, {
+          table: easier ? easier(mine.table, theirs.table) : mine.table, tools: [mine.tool, theirs.tool],
+        });
       }
     }
   }
@@ -333,6 +396,9 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
       const kind = players.get(userId)?.place?.kind;
       return kind === 'table' ? 'match' : kind ?? 'hub';
     },
+
+    winsOf: (userId: string): ServerData<'WELCOME'>['wins'] =>
+      GAMES.filter((game) => modes[game]?.gear).map((game) => ({ game, wins: winsOf(userId, game) ?? 0 })),
 
     connect(user: User, client: Client): void {
       let player = players.get(user.id);
@@ -397,11 +463,13 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
 
     canRename: (userId: string): boolean => !isPlaying(players.get(userId)!),
 
-    joinQueue(userId: string, game: Game): void {
+    joinQueue(userId: string, game: Game, asked?: Gear): void {
       const player = players.get(userId)!;
       if (isPlaying(player) || player.place?.kind === 'queue' || !modes[game]) return refuse(player, 'INVALID_ACTION', 'JOIN_QUEUE');
+      const gear = gearOf(player, game, asked);
+      if (!gear) return refuse(player, 'INVALID_ACTION', 'JOIN_QUEUE');
       leavePlace(player);
-      player.place = { kind: 'queue', game, botAt: now() + rules.botAfterMs };
+      player.place = { kind: 'queue', game, gear, botAt: now() + rules.botAfterMs };
       queue.push(player);
       count('queue_join', { userId, game });
       player.client?.send('QUEUE_STATUS', { game, state: 'waiting', bot_at: player.place.botAt });
@@ -414,19 +482,21 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
       if (player.place?.kind === 'queue') leavePlace(player);
     },
 
-    createRoom(userId: string, game: Game): void {
+    createRoom(userId: string, game: Game, asked?: Gear): void {
       const player = players.get(userId)!;
       if (isPlaying(player) || !modes[game]) return refuse(player, 'INVALID_ACTION', 'CREATE_ROOM');
+      const gear = gearOf(player, game, asked);
+      if (!gear) return refuse(player, 'INVALID_ACTION', 'CREATE_ROOM');
       leavePlace(player);
       let code: string;
       do code = Array.from({ length: 5 }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join(''); while (rooms.has(code));
-      const room: Room = { kind: 'room', code, game, host: player, expiresAt: now() + rules.roomTtlMs, table: null };
+      const room: Room = { kind: 'room', code, game, gear, host: player, expiresAt: now() + rules.roomTtlMs, table: null };
       rooms.set(code, room);
       player.place = room;
       player.client?.send('ROOM_STATE', roomState(room));
     },
 
-    joinRoom(userId: string, raw: string): void {
+    joinRoom(userId: string, raw: string, asked?: Gear): void {
       const player = players.get(userId)!;
       const room = rooms.get(raw.trim().toUpperCase());
       if (!room) return refuse(player, 'ROOM_NOT_FOUND', 'JOIN_ROOM');
@@ -434,9 +504,11 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
       if (room === player.place) return void player.client?.send('ROOM_STATE', roomState(room));
       if (room.table && room.table === player.place) return sync(room.table, seatOf(room.table, player));
       if (isPlaying(player)) return refuse(player, 'INVALID_ACTION', 'JOIN_ROOM');
+      const gear = gearOf(player, room.game, asked);
+      if (!gear) return refuse(player, 'INVALID_ACTION', 'JOIN_ROOM');
       if (room.table && !freeChair(room)) return refuse(player, 'ROOM_FULL', 'JOIN_ROOM');
       leavePlace(player);
-      startTable(room.game, [room.host, player], randomInt(2) as Seat, room);
+      startTable(room.game, [room.host, player], randomInt(2) as Seat, room, { table: room.gear.table, tools: [room.gear.tool, gear.tool] });
     },
 
     leaveRoom(userId: string): void {
@@ -476,7 +548,7 @@ export function createLobby({ results, log, count = () => {}, now = Date.now, mo
       tables.delete(table);
       const [a, b] = table.chairs;
       for (const { player: seated } of table.chairs) if (seated) seated.lastTable = table.id;
-      startTable(table.game, [a.player ?? a.bot, b.player ?? b.bot], other(table.match.starter), table.room);
+      startTable(table.game, [a.player ?? a.bot, b.player ?? b.bot], other(table.match.starter), table.room, table.setup);
     },
 
     /** Applies everything that expired. Call it often. */

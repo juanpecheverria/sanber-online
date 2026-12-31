@@ -8,8 +8,24 @@ const RADIUS := 0.028575
 const CORNER_RADIUS := 0.055
 const SIDE_RADIUS := 0.05
 const SIDE_DEPTH := 0.025
-## How far from the centre the tip can hit, in radii.
-const MAX_TIP := 0.5
+## However big, a side pocket stays this far from a ball that runs along the cushion.
+const SIDE_CLEAR := 0.001
+## From the easiest to the hardest: the size of the pockets against the ones above, and the wins that open it.
+const TABLES := {
+	"back": {"pockets": 1.12, "wins": 0},
+	"house": {"pockets": 1, "wins": 2},
+	"worn": {"pockets": 0.9, "wins": 5},
+	"tournament": {"pockets": 0.82, "wins": 10},
+}
+## `tip` is how far from the centre it can hit, in radii.
+const CUES := {
+	"bar": {"tip": 0.3, "wins": 0},
+	"light": {"tip": 0.4, "wins": 1},
+	"breaker": {"tip": 0.2, "wins": 3},
+	"master": {"tip": 0.5, "wins": 6},
+}
+const FIRST_TABLE := "back"
+const FIRST_CUE := "bar"
 ## As the server allows: lets a ball touch another or a cushion.
 const SLACK := 0.000001
 const PATCH_POINTS := 16
@@ -17,10 +33,12 @@ const SLIVER := 0.2
 
 
 ## Each one as (x, y, radius).
-static func pockets() -> Array[Vector3]:
+static func pockets(table: String) -> Array[Vector3]:
+	var corner: float = CORNER_RADIUS * TABLES[table]["pockets"]
+	var side := minf(SIDE_RADIUS * TABLES[table]["pockets"], SIDE_DEPTH + RADIUS - SIDE_CLEAR)
 	return [
-		Vector3(0, 0, CORNER_RADIUS), Vector3(LENGTH / 2, -SIDE_DEPTH, SIDE_RADIUS), Vector3(LENGTH, 0, CORNER_RADIUS),
-		Vector3(0, WIDTH, CORNER_RADIUS), Vector3(LENGTH / 2, WIDTH + SIDE_DEPTH, SIDE_RADIUS), Vector3(LENGTH, WIDTH, CORNER_RADIUS),
+		Vector3(0, 0, corner), Vector3(LENGTH / 2, -SIDE_DEPTH, side), Vector3(LENGTH, 0, corner),
+		Vector3(0, WIDTH, corner), Vector3(LENGTH / 2, WIDTH + SIDE_DEPTH, side), Vector3(LENGTH, WIDTH, corner),
 	]
 
 
@@ -56,7 +74,8 @@ static func falling(shot: Dictionary, ms: float, duration: float) -> Array[Dicti
 		if event["type"] != "pocket" or ms < event["at"] or ms >= event["at"] + duration:
 			continue
 		var gone: float = (ms - event["at"]) / duration
-		var pocket := pockets()[int(event["pocket"])]
+		# The middle of each pocket is in the same place on every table.
+		var pocket := pockets(FIRST_TABLE)[int(event["pocket"])]
 		var edge := along(shot["keyframes"][int(event["ball"])], ms)
 		balls.append({"ball": int(event["ball"]), "at": edge.lerp(Vector2(pocket.x, pocket.y), gone), "left": 1.0 - gone})
 	return balls
@@ -130,10 +149,10 @@ static func inside(at: Vector2) -> Vector2:
 
 
 ## Whether the cue ball can be left there.
-static func is_free(balls: Array, at: Vector2) -> bool:
+static func is_free(balls: Array, at: Vector2, table: String) -> bool:
 	if at.distance_to(inside(at)) > SLACK:
 		return false
-	for pocket in pockets():
+	for pocket in pockets(table):
 		if at.distance_to(Vector2(pocket.x, pocket.y)) <= pocket.z:
 			return false
 	for id in range(1, balls.size()):

@@ -61,7 +61,7 @@ func _advance(ms: int) -> void:
 func _greet(token := "") -> FakeSocket:
 	var socket := _sockets[-1]
 	socket.state = WebSocketPeer.STATE_OPEN
-	var welcome := {"user": {"id": "u", "name": "Ana"}, "server_time": 1, "env": "development", "version": "1", "place": "hub"}
+	var welcome := {"user": {"id": "u", "name": "Ana"}, "server_time": 1, "env": "development", "version": "1", "place": "hub", "wins": []}
 	if token:
 		welcome["token"] = token
 	socket.says("WELCOME", welcome)

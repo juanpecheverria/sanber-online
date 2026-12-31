@@ -4,7 +4,7 @@ import { coinMode } from '../src/game/coin.ts';
 import type { Seat } from '../src/game/mode.ts';
 import { Match } from '../src/match.ts';
 
-const rules = { graceMs: 30_000, turnMs: 15_000, winScore: 3, maxTimeouts: 3 };
+const rules = { graceMs: 30_000, turnMs: 15_000, winScore: 3, maxTimeouts: 3, botDelayMs: { min: 800, max: 2000 } };
 const pick = { type: 'pick', side: 'heads' };
 
 function create({ ready = true, pauseWhenHidden = false } = {}) {

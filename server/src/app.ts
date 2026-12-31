@@ -10,13 +10,15 @@ import { createMetrics } from './metrics.ts';
 import { createResults } from './results.ts';
 import { createSessions } from './sessions.ts';
 import { SETTINGS } from './settings.ts';
+import { createThinker } from './thinker.ts';
 import { attachWebSocket } from './ws.ts';
 
 export async function startApp(config: Config) {
   const db = openDatabase(config.dbFile);
   const { log, close: closeLog } = openLog(config.logDir);
   const count = createMetrics(db);
-  const lobby = createLobby({ results: createResults(db), log, count });
+  const thinker = createThinker({ onError: (reason) => log('internal_error', { reason }) });
+  const lobby = createLobby({ results: createResults(db), log, count, think: thinker.think });
   const server = createServer(createHandler(config.webDir, () => ({ ok: true, version: config.version, connections: sockets.count() })));
   let origins = new Set(config.allowedOrigins);
   const sockets = attachWebSocket(server, {
@@ -40,6 +42,7 @@ export async function startApp(config: Config) {
     close: async () => {
       clearInterval(ticks);
       lobby.close();
+      await thinker.close();
       await sockets.close();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));

@@ -1,1 +1,1 @@
-{"v":1,"t":"GAME_OVER","seq":2,"d":{"match_id":"6b0f1c1e-3a55-4a0e-9a51-0d6f4f1f7a10","winner":0,"reason":"score","elo":{"before":1200,"after":1232}}}
+{"v":1,"t":"GAME_OVER","seq":2,"d":{"match_id":"6b0f1c1e-3a55-4a0e-9a51-0d6f4f1f7a10","winner":0,"reason":"score","elo":{"before":1200,"after":1232},"wins":5}}

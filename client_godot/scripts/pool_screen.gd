@@ -49,11 +49,16 @@ const SPOT := 0.38
 const DOT := 0.25
 const STRIPE_CAP := 1.0
 
-const CLOTH := Color("2f7d4f")
-const CUSHION := Color("245f3d")
+const CLOTHS := {"back": Color("2a7a74"), "house": Color("2f7d4f"), "worn": Color("7a7550"), "tournament": Color("4a5f8a")}
 const SHADOW := Color(0, 0, 0, 0.3)
 const HOLE := Color("0c0a10")
-const STICK := Color("d9a866")
+## The shaft and the handle of each cue.
+const STICKS := {
+	"bar": [Color("d9a866"), Color("8a5a34")], "light": [Color("f0dfb0"), Color("c9a86a")],
+	"breaker": [Color("8a5a3c"), Color("2e2320")], "master": [Color("e8c890"), Color("8a2436")],
+}
+## This one shows where it aims only up to here.
+const SHORT_LINE := {"master": 70.0}
 const BAD := Color("d9483b")
 const MARK := Color("d98a7a")
 const COLORS: Array[Color] = [
@@ -62,6 +67,11 @@ const COLORS: Array[Color] = [
 const EIGHT := 8
 
 var _groups: Array[Label] = []
+var _cues: Array[Label] = []
+var _where: Label
+var _opened: Label
+var _on := PoolTable.FIRST_TABLE
+var _cue_id := PoolTable.FIRST_CUE
 ## As they are seen now, in metres, or null.
 var _balls: Array = []
 var _can_play := false
@@ -105,6 +115,9 @@ func _init() -> void:
 		_move(_names[i], Rect2(8 + i * 374, 1, 250, 17), 13)
 		_names[i].horizontal_alignment = align
 		_groups.append(_label(Rect2(8 + i * 374, 17, 250, 14), 10, align, DIM))
+		_cues.append(_label(Rect2(108 + i * 274, 17, 150, 14), 10, HORIZONTAL_ALIGNMENT_LEFT if i else HORIZONTAL_ALIGNMENT_RIGHT, DIM))
+	_where = _label(Rect2(462, 329, 170, 16), 11, HORIZONTAL_ALIGNMENT_RIGHT, DIM)
+	_opened = _label(Rect2(END_PANEL.position + Vector2(8, 57), Vector2(384, 18)), 12, HORIZONTAL_ALIGNMENT_CENTER, GOLD)
 	_move(_code, Rect2(6, 344, 104, 15), 10)
 	_code.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_leave.position = Vector2(267, 2)
@@ -149,6 +162,7 @@ func refresh(bar: Bar, now: int) -> void:
 		_banner_at = now - BANNER_MS
 		_reset_balls()
 	super(bar, now)
+	_show_gear()
 	_turn_balls()
 	_start_turn()
 	var shown := _table.shown(now)
@@ -173,6 +187,17 @@ func refresh(bar: Bar, now: int) -> void:
 	for i in 2:
 		var is_turn: bool = not _has_ended() and int(shown.get("turn", -1)) == (_table.seat if i == 0 else 1 - _table.seat)
 		_names[i].add_theme_color_override("font_color", GOLD if is_turn else CREAM)
+
+
+func _show_gear() -> void:
+	_on = _table.state.get("table", PoolTable.FIRST_TABLE)
+	var cues: Array = _table.state.get("cues", [PoolTable.FIRST_CUE, PoolTable.FIRST_CUE])
+	_cue_id = cues[_table.seat]
+	_where.text = Strings.TABLES[_on][0]
+	for i in 2:
+		_cues[i].text = Strings.CUE % Strings.CUES[cues[_table.seat if i == 0 else 1 - _table.seat]][0]
+	_opened.visible = _has_ended() and not _table.opened.is_empty()
+	_opened.text = Strings.OPENED % ", ".join(_table.opened)
 
 
 ## The spin is for one shot only. Moving the cue ball or a pause do not start another turn.
@@ -219,7 +244,7 @@ func _show_end(me: int) -> void:
 	super(me)
 	_align(HORIZONTAL_ALIGNMENT_CENTER)
 	_move(_status, Rect2(END_PANEL.position + Vector2(8, 14), Vector2(384, 28)), 16)
-	_move(_detail, Rect2(END_PANEL.position + Vector2(8, 44), Vector2(384, 24)), 12)
+	_move(_detail, Rect2(END_PANEL.position + Vector2(8, 40), Vector2(384, 20)), 12)
 
 
 ## On the left, because the middle pocket gets in the way.
@@ -375,7 +400,7 @@ func _drag(at: Vector2) -> void:
 
 ## On the screen y grows downwards, and hitting above the centre is positive.
 func _tip_at(away: Vector2) -> Vector2:
-	return (away * Vector2(1, -1) / BIG_BALL_SIZE).limit_length(PoolTable.MAX_TIP)
+	return (away * Vector2(1, -1) / BIG_BALL_SIZE).limit_length(PoolTable.CUES[_cue_id]["tip"])
 
 
 func _release(at: Vector2) -> void:
@@ -395,7 +420,7 @@ func _release(at: Vector2) -> void:
 				_aim_at(at)
 			_power = 0.0
 		Grab.CUE_BALL:
-			if PoolTable.is_free(_balls, _cue_ball):
+			if PoolTable.is_free(_balls, _cue_ball, _on):
 				_placed_on = _table.state
 				_placed_at = _now
 				_act({"type": "place_cue", "x": _cue_ball.x, "y": _cue_ball.y})
@@ -434,6 +459,7 @@ func report(on_page: Callable) -> Dictionary:
 	var button: Vector2 = on_page.call(Rect2(global_position + SPIN_BUTTON, Vector2.ZERO)).position
 	var big: Rect2 = on_page.call(Rect2(global_position + BIG_BALL, Vector2(BIG_BALL_SIZE, 0)))
 	return {
+		"table": _on, "cues": _table.state["cues"],
 		"spin": [_spin.x, _spin.y], "choosing": _is_choosing, "spin_button": [button.x, button.y], "big_ball": [big.position.x, big.position.y, big.size.x],
 		"balls": _balls.map(func(b: Variant) -> Variant: return [b.x, b.y] if b != null else null),
 		"rolling": _is_busy(), "can_play": _can_play, "in_hand": _table.state["ball_in_hand"], "angle": _angle, "power": _power,
@@ -447,9 +473,9 @@ func _draw() -> void:
 	if not _table:
 		return
 	draw_rect(FIELD.grow(13), WOOD)
-	draw_rect(FIELD.grow(6), CUSHION)
-	draw_rect(FIELD, CLOTH)
-	for pocket in PoolTable.pockets():
+	draw_rect(FIELD.grow(6), CLOTHS[_on].darkened(0.25))
+	draw_rect(FIELD, CLOTHS[_on])
+	for pocket in PoolTable.pockets(_on):
 		draw_circle(_on_screen(Vector2(pocket.x, pocket.y)), pocket.z * PIXELS_PER_METRE, HOLE)
 	if not is_calm:
 		for fall in PoolTable.falling(_table.shot, _now - _table.shot_at, FALL_MS):
@@ -466,14 +492,14 @@ func _draw() -> void:
 		if _balls[id] != null:
 			_draw_ball(_on_screen(_balls[id]), id, BALL, _turned[id])
 	if _can_play:
-		if _grab == Grab.CUE_BALL and not PoolTable.is_free(_balls, _cue_ball):
+		if _grab == Grab.CUE_BALL and not PoolTable.is_free(_balls, _cue_ball, _on):
 			draw_arc(_on_screen(_balls[0]), BALL + 3, 0, TAU, 24, BAD, 2)
 		elif _table.state["ball_in_hand"]:
 			draw_arc(_on_screen(_balls[0]), BALL + 3, 0, TAU, 24, GOLD, 1)
 	if _is_choosing or _grab == Grab.FAR_TIP:
 		draw_circle(BIG_BALL, BIG_BALL_SIZE + 8, Color(NIGHT, 0.9))
 		_draw_spin(BIG_BALL, BIG_BALL_SIZE, true)
-		draw_arc(BIG_BALL, BIG_BALL_SIZE * PoolTable.MAX_TIP, 0, TAU, 48, Color(NIGHT, 0.35), 1)
+		draw_arc(BIG_BALL, BIG_BALL_SIZE * PoolTable.CUES[_cue_id]["tip"], 0, TAU, 48, Color(NIGHT, 0.35), 1)
 	if _has_ended():
 		draw_rect(END_PANEL, NIGHT)
 		draw_rect(END_PANEL, GOLD, false, 2)
@@ -510,11 +536,18 @@ func _draw_aim() -> void:
 	var direction := Vector2.from_angle(_angle)
 	var cue := _on_screen(_balls[0])
 	var contact := _on_screen(PoolTable.first_contact(_balls, direction))
-	draw_line(cue, contact, Color(CREAM, 0.6), 1)
-	draw_arc(contact, BALL, 0, TAU, 24, Color(CREAM, 0.8), 1)
+	var line: float = SHORT_LINE.get(_cue_id, INF)
+	draw_line(cue, cue + (contact - cue).limit_length(line), Color(CREAM, 0.6), 1)
+	if cue.distance_to(contact) <= line:
+		draw_arc(contact, BALL, 0, TAU, 24, Color(CREAM, 0.8), 1)
 	var tip := cue - direction * (BALL + 4 + _power * 50)
-	draw_line(tip, tip - direction * STICK_LENGTH, STICK, 4)
-	draw_line(tip, tip - direction * 4, CREAM, 4)
+	draw_stick(self, tip, tip - direction * STICK_LENGTH, _cue_id)
+
+
+static func draw_stick(on: CanvasItem, tip: Vector2, end: Vector2, id: String, shade := 0.0) -> void:
+	on.draw_line(tip, end, STICKS[id][0].darkened(shade), 4)
+	on.draw_line(tip.lerp(end, 0.6), end, STICKS[id][1].darkened(shade), 5)
+	on.draw_line(tip, tip.move_toward(end, 4), CREAM.darkened(shade), 4)
 
 
 func _draw_power() -> void:

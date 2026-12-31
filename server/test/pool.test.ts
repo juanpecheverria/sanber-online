@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { other, type Seat } from '../src/game/mode.ts';
-import { pockets, rackSpots, type Balls } from '../src/game/pool-physics.ts';
-import { freeSpot, isFree, judge, poolMode, rack, targets, type PoolAction, type PoolState } from '../src/game/pool.ts';
+import { pockets, rackSpots, simulateShot, type Balls } from '../src/game/pool-physics.ts';
+import { freeSpot, isFree, judge, measures, poolMode, rack, targets, type CueId, type PoolAction, type PoolState, type TableId } from '../src/game/pool.ts';
 import { nextRandom } from '../src/game/random.ts';
 import { Match } from '../src/match.ts';
 import { SETTINGS } from '../src/settings.ts';
+import { aimStraight } from './pool-player.ts';
 
 const mode = poolMode();
 const { length: L, width: W, radius: R } = SETTINGS.pool.physics;
+/** Where nobody chose. */
+const on = measures('back');
 const { turnMs } = SETTINGS.pool;
+const TABLES = Object.keys(SETTINGS.pool.tables) as TableId[];
+const CUES = Object.keys(SETTINGS.pool.cues) as CueId[];
 const SOLIDS = [1, 2, 3, 4, 5, 6, 7];
 const STRIPES = [9, 10, 11, 12, 13, 14, 15];
 
@@ -166,17 +171,17 @@ test('pool: after pocketing the cue ball it is back in a free place, even with t
   balls[1] = { x: L / 4, y: W / 2 };
   const { state, events } = act(make({ balls }), shoot((3 * Math.PI) / 4, 0.3));
   assert.equal(events.at(-1)!['reason'], 'scratch');
-  assert.ok(state.ballInHand && isFree(state.balls, state.balls[0]!));
+  assert.ok(state.ballInHand && isFree(on, state.balls, state.balls[0]!));
   assert.ok(state.balls[0]!.x < L / 4);
 });
 
 test('pool: a taken spot moves towards the cushion, and the other way when that side is full', () => {
   const spot = { x: L * 0.75, y: W / 2 };
   const row = (count: number): Balls => [null, ...Array.from({ length: count }, (_, i) => ({ x: spot.x + i * 2 * R, y: W / 2 }))];
-  assert.deepEqual(freeSpot([null], spot, 1, 8), spot);
-  const near = freeSpot(row(1), spot, 1, 8);
+  assert.deepEqual(freeSpot(on, [null], spot, 1, 8), spot);
+  const near = freeSpot(on, row(1), spot, 1, 8);
   assert.ok(near.x - spot.x >= 2 * R - 1e-6 && near.x - spot.x < 2 * R + 0.002);
-  assert.ok(freeSpot(row(9), spot, 1, 8).x < spot.x);
+  assert.ok(freeSpot(on, row(9), spot, 1, 8).x < spot.x);
 });
 
 test('pool: running out of time is a foul, and three in a row lose the match', () => {
@@ -224,7 +229,7 @@ test('pool: the 8 pocketed on the break is back on the table, next to whoever to
   const { state, events } = act(make({ balls, breaking: true }), shoot(Math.PI / 4, 0.3, -0.2));
   assert.ok(events.some((e) => e.type === 'respot' && e['ball'] === 8));
   const eight = state.balls[8]!;
-  assert.ok(isFree(state.balls, eight, 8) && eight.x > balls[1].x && eight.x < balls[1].x + 0.06);
+  assert.ok(isFree(on, state.balls, eight, 8) && eight.x > balls[1].x && eight.x < balls[1].x + 0.06);
   assert.deepEqual([state.over, state.breaking], [null, false]);
 });
 
@@ -234,9 +239,11 @@ test('pool: a match cut before the break does not count, and after it does', () 
   assert.equal(mode.hasStarted(act(state, shoot(0, 1)).state), true);
 });
 
-/** Two placeholder bots, through the same door as people. Now and then somebody runs out of time or places the ball. */
+/** Two players that do not think, through the same door as people. Now and then somebody runs out of time or places the ball. */
 function playMatch(seed: number) {
-  const match = new Match({ mode, seed, starter: (seed % 2) as Seat, waitUntil: 1 });
+  const id = TABLES[seed % TABLES.length]!;
+  const setup = { table: id, tools: [CUES[seed % CUES.length]!, CUES[(seed >> 2) % CUES.length]!] as [CueId, CueId] };
+  const match = new Match({ mode, seed, setup, starter: (seed % 2) as Seat, waitUntil: 1 });
   for (const seat of [0, 1] as const) match.setPresence(seat, 'online', 0);
   let random = seed;
   const next = () => {
@@ -253,10 +260,10 @@ function playMatch(seed: number) {
     assert.ok(count <= onTable && view.balls[0], `seed ${seed}: balls appeared`);
     onTable = count;
     // A ball can rest between the cushions of a pocket, but not over the hole nor over another one.
-    for (const [id, ball] of view.balls.entries()) {
+    for (const [number, ball] of view.balls.entries()) {
       if (!ball) continue;
-      assert.ok(pockets().every((p) => Math.hypot(p.x - ball.x, p.y - ball.y) > p.radius), `seed ${seed}: ball ${id} floats over a pocket`);
-      assert.ok(view.balls.every((b, i) => !b || i === id || Math.hypot(b.x - ball.x, b.y - ball.y) >= 2 * R - 1e-6), `seed ${seed}: ball ${id} is on top of another`);
+      assert.ok(pockets(measures(id)).every((p) => Math.hypot(p.x - ball.x, p.y - ball.y) > p.radius), `seed ${seed}: ball ${number} floats over a pocket`);
+      assert.ok(view.balls.every((b, i) => !b || i === number || Math.hypot(b.x - ball.x, b.y - ball.y) >= 2 * R - 1e-6), `seed ${seed}: ball ${number} is on top of another`);
     }
     now = Math.max(now, view.turn_starts_at);
     if (next() < 0.05) {
@@ -265,14 +272,14 @@ function playMatch(seed: number) {
       continue;
     }
     if (view.ball_in_hand) match.act(view.turn, { type: 'place_cue', x: next() * L, y: next() * W }, now);
-    const action = mode.bot(match.viewFor(view.turn), view.turn, next(), now);
+    const action = aimStraight(match.viewFor(view.turn), view.turn, next());
     assert.deepEqual(match.act(view.turn, action, now), { ok: true }, `seed ${seed}`);
     assert.ok(++shots < 1000, `seed ${seed}: the match never ends`);
   }
   return { winner: match.winner, reason: match.reason, shots, now, end: match.viewFor(0) };
 }
 
-test('pool: 60 whole matches always end, with a winner and never two balls in the same place', () => {
+test('pool: 60 whole matches, on every table and with every cue, always end, with a winner and never two balls in the same place', () => {
   const reasons = new Map<string, number>();
   for (let seed = 0; seed < 60; seed++) {
     const { winner, reason } = playMatch(seed);
@@ -283,3 +290,67 @@ test('pool: 60 whole matches always end, with a winner and never two balls in th
 });
 
 test('pool: same seed and same actions, same match', () => assert.deepEqual(playMatch(7), playMatch(7)));
+
+test('pool: tables and cues open with wins, and what does not exist never does', () => {
+  const { first, isOpen, easier } = mode.gear!;
+  assert.ok(isOpen(first, 0));
+  for (const [table, { wins }] of Object.entries(SETTINGS.pool.tables)) {
+    assert.equal(isOpen({ ...first, table }, wins), true);
+    assert.equal(isOpen({ ...first, table }, wins - 1), false, table);
+  }
+  for (const [tool, { wins }] of Object.entries(SETTINGS.pool.cues)) {
+    assert.equal(isOpen({ ...first, tool }, wins), true);
+    assert.equal(isOpen({ ...first, tool }, wins - 1), false, tool);
+  }
+  for (const name of ['', 'gold', 'constructor']) {
+    assert.equal(isOpen({ ...first, table: name }, 1000), false);
+    assert.equal(isOpen({ ...first, tool: name }, 1000), false);
+  }
+  assert.deepEqual([easier('worn', 'house'), easier('back', 'tournament'), easier('worn', 'worn')], ['house', 'back', 'worn']);
+});
+
+test('pool: each player has the limits of their own cue', () => {
+  const cues: [CueId, CueId] = ['breaker', 'light'];
+  const strength = (turn: Seat) => (act(make({ cues, turn }), shoot(0, 1)).events[0]!['events'] as { speed: number }[])[0]!.speed;
+  assert.deepEqual([strength(0), strength(1)], [6.5, 4]);
+  for (const [turn, limit] of [[0, 0.2], [1, 0.4]] as const) {
+    assert.equal(errorOf(make({ cues, turn }), shoot(0, 0.3, limit)), null);
+    assert.equal(errorOf(make({ cues, turn }), shoot(0, 0.3, limit + 0.01)), 'INVALID_ACTION');
+  }
+});
+
+test('pool: a match is played on its own table', () => {
+  // Free next to the small pocket, and over the big one.
+  const place: PoolAction = { type: 'place_cue', x: 0.041, y: 0.041 };
+  assert.equal(errorOf(make({ table: 'tournament', ballInHand: true }), place), null);
+  assert.equal(errorOf(make({ table: 'back', ballInHand: true }), place), 'INVALID_ACTION');
+  const far = (table: TableId) => act(make({ table, balls: only() }), shoot(0, 0.2)).state.turnStartsAt;
+  assert.ok(far('tournament') > far('house') && far('house') > far('worn'));
+  assert.deepEqual([mode.viewFor(make({ table: 'worn', cues: ['bar', 'master'] }), 0)].map((v) => [v.table, v.cues]), [['worn', ['bar', 'master']]]);
+});
+
+test('pool: every table is harder than the one before', () => {
+  let random = 5;
+  const pick = (min: number, max: number) => {
+    const step = nextRandom(random);
+    random = step.state;
+    return min + step.value * (max - min);
+  };
+  const shots = Array.from({ length: 1500 }, () => ({
+    cue: { x: pick(0.1, L - 0.1), y: pick(0.1, W - 0.1) }, ball: { x: pick(0.1, L - 0.1), y: pick(0.1, W - 0.1) },
+    corner: [0, 2, 3, 5][Math.floor(pick(0, 4))]!, miss: pick(-0.012, 0.012),
+  }));
+  const scored = TABLES.map((id) => {
+    const table = measures(id);
+    return shots.filter(({ cue, ball, corner, miss }) => {
+      const hole = pockets(table)[corner]!;
+      const line = Math.atan2(hole.y - ball.y, hole.x - ball.x);
+      const angle = Math.atan2(ball.y - Math.sin(line) * 2 * R - cue.y, ball.x - Math.cos(line) * 2 * R - cue.x);
+      // Only shots that somebody would try.
+      if (Math.hypot(ball.x - cue.x, ball.y - cue.y) < 0.2 || Math.cos(angle - line) < 0.6) return false;
+      const { balls } = simulateShot([cue, ball], { angle: angle + miss, power: 0.45, spin: { x: 0, y: 0 } }, { table, record: false });
+      return balls[1] === null;
+    }).length;
+  });
+  assert.ok(scored.every((n, i) => i === 0 || n < scored[i - 1]! * 0.95), scored.join());
+});

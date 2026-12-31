@@ -20,6 +20,7 @@
     "test:contract": "node --test server/test/contract.test.ts && npm run test:godot",
     "test:godot": "node tools/test-godot.mjs",
     "test:e2e": "npm run build:debug && npm run build && playwright test",
+    "test:bots": "node server/test/bots.ts",
     "test:badnet": "node server/test/badnet.ts",
     "test:docker": "node tools/test-docker.mjs",
     "measure": "npm run build && node tools/measure.mjs",

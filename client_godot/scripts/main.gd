@@ -33,13 +33,14 @@ var _test_state := {"status": "connecting", "rtt": -1, "view": [0, 0]}
 func _ready() -> void:
 	_center_game()
 	var waiting := WaitScreen.new()
-	_screens = {"hub": HubScreen.new(), "match": MatchScreen.new(), "pool": PoolScreen.new(), "connecting": waiting, "joining": waiting, "room": waiting, "queue": waiting, "intro": _intro}
+	_screens = {"hub": HubScreen.new(), "gear": GearScreen.new(), "match": MatchScreen.new(), "pool": PoolScreen.new(), "connecting": waiting, "joining": waiting, "room": waiting, "queue": waiting, "intro": _intro}
 	# Each one goes behind the previous, so the intro covers them all.
-	for screen: Screen in [_intro, _screens["hub"], _screens["match"], _screens["pool"], waiting]:
+	for screen: Screen in [_intro, _screens["hub"], _screens["gear"], _screens["match"], _screens["pool"], waiting]:
 		screen.asked.connect(_on_asked)
 		add_child(screen)
 		move_child(screen, 0)
 	bar.invite = _page.invite()
+	bar.gear = _page.gear()
 	if _page.reduced_motion():
 		_intro.duration = 0
 		_screens["pool"].is_calm = true
@@ -170,7 +171,7 @@ func _on_received(type: String, data: Dictionary) -> void:
 
 func _on_entered() -> void:
 	if bar.invite:
-		_net.send("JOIN_ROOM", {"code": bar.invite})
+		_net.send("JOIN_ROOM", bar.with_gear({"code": bar.invite}))
 
 
 func _on_lost() -> void:
@@ -193,7 +194,16 @@ func _on_asked(type: String, data: Dictionary) -> void:
 			_page.ask(Strings.ASK_CODE, "", CODE_LENGTH, _join)
 		"leave":
 			_leave()
+		"open_gear":
+			bar.is_choosing_gear = true
+		"close_gear":
+			bar.is_choosing_gear = false
+		"choose_gear":
+			bar.gear = bar.open_gear().merged({data["kind"]: data["id"]}, true)
+			_page.save_gear(bar.gear)
 		_:
+			if type in ["CREATE_ROOM", "JOIN_QUEUE"]:
+				data = bar.with_gear(data)
 			var now: int = clock.call()
 			if _asked == [type, data] and now - _asked_at < REPEAT_MS:
 				return
@@ -209,7 +219,7 @@ func _join(text: String) -> void:
 	bar.invite = text.strip_edges().to_upper()
 	bar.leaving = false
 	if bar.invite:
-		_net.send("JOIN_ROOM", {"code": bar.invite})
+		_net.send("JOIN_ROOM", bar.with_gear({"code": bar.invite}))
 
 
 func _leave() -> void:
@@ -239,7 +249,7 @@ func _publish() -> void:
 			buttons[button.name] = [center.x, center.y]
 	_test_state.merge({
 		"user": bar.user_id, "name": bar.user_name, "screen": _screen_name(), "notice": _notice.text, "buttons": buttons, "pool": current.report(_on_page) if bar.table else {},
-		"code": bar.room.get("code", ""), "match": bar.table.id if bar.table else "",
+		"code": bar.room.get("code", ""), "match": bar.table.id if bar.table else "", "seat": bar.table.seat if bar.table else -1,
 		"over": bar.table.over if bar.table else {}, "phase": bar.table.phase if bar.table else "",
 	}, true)
 	var text := JSON.stringify(_test_state)

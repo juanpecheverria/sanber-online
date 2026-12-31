@@ -14,7 +14,9 @@ async function step(name, args, timeout) {
 const docker = capture('docker', ['info', '--format', '{{.ServerVersion}}']) !== null;
 
 // The builds and the Godot tests write in the same cache folder, so they never overlap.
+// The bots use almost every core, so they go alone.
 const ready = await step('verify', ['tools/verify.mjs'], 180_000)
+  && await step('bots', ['server/test/bots.ts', 'pool'], 300_000)
   && await step('export de prueba', ['tools/build-web.mjs', 'debug'], 180_000)
   && await step('export final', ['tools/build-web.mjs', 'release'], 300_000);
 if (ready) {

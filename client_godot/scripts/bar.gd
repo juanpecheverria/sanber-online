@@ -33,10 +33,14 @@ class Table:
 	var before := {}
 	## The last foul, until the next shot.
 	var foul := {}
+	## The turn it gave, by when it starts.
+	var foul_turn := 0
 	## The GAME_OVER data, or empty.
 	var over := {}
 	var accepted: Array = [false, false]
 	var can_rematch := false
+	## Names of the tables and cues that this match opened.
+	var opened: Array[String] = []
 
 	func is_flipping(now: int) -> bool:
 		return now - flip_at < FLIP_MS
@@ -75,6 +79,11 @@ class Table:
 
 var user_id := ""
 var user_name := ""
+## Of pool, that open tables and cues.
+var pool_wins := 0
+## What the player chose. It may be closed for them: `open_gear` is what counts.
+var gear := {"table": PoolTable.FIRST_TABLE, "tool": PoolTable.FIRST_CUE}
+var is_choosing_gear := false
 ## By game: {playing, queued}.
 var counts := {}
 ## The game and when the bot comes, or empty.
@@ -104,7 +113,26 @@ func screen() -> String:
 		return "match"
 	if room:
 		return "room"
-	return "queue" if queue else "hub"
+	if queue:
+		return "queue"
+	return "gear" if is_choosing_gear else "hub"
+
+
+## The chosen table and cue, or the first ones if they are closed: the browser may remember somebody else's.
+func open_gear() -> Dictionary:
+	return {
+		"table": _open(gear.get("table"), PoolTable.TABLES, PoolTable.FIRST_TABLE),
+		"tool": _open(gear.get("tool"), PoolTable.CUES, PoolTable.FIRST_CUE),
+	}
+
+
+func _open(id: Variant, all: Dictionary, first: String) -> String:
+	return id if all.has(id) and pool_wins >= all[id]["wins"] else first
+
+
+## The server only looks at the choice in games that have one.
+func with_gear(data: Dictionary) -> Dictionary:
+	return data.merged({"gear": open_gear()})
 
 
 ## Returns what has to be answered, as [type, data] pairs.
@@ -172,13 +200,18 @@ func _enter(data: Dictionary, now: int) -> Array:
 	user_name = data["user"]["name"]
 	_offset = int(data["server_time"]) - now
 	var place: String = data["place"]
+	# Back at the table, GAME_OVER brings them: it also tells what they opened.
+	if place != "match" or not table:
+		for count: Dictionary in data["wins"]:
+			if count["game"] == "pool":
+				pool_wins = int(count["wins"])
 	var answers := []
 	leaving = false
 	if invite:
-		answers.append(["JOIN_ROOM", {"code": invite}])
+		answers.append(["JOIN_ROOM", with_gear({"code": invite})])
 	elif queue and place == "hub":
 		# A cut takes you out of the queue, but the player did not ask to leave.
-		answers.append(["JOIN_QUEUE", {"game": queue["game"]}])
+		answers.append(["JOIN_QUEUE", with_gear({"game": queue["game"]})])
 		return answers
 	queue = {}
 	if place != "room":
@@ -215,6 +248,8 @@ func _sit(data: Dictionary, now: int) -> void:
 		table.shot_at = known.shot_at
 		table.before = known.before
 		table.foul = known.foul
+		table.foul_turn = known.foul_turn
+		table.opened = known.opened
 
 
 func _update(data: Dictionary, now: int) -> void:
@@ -235,9 +270,13 @@ func _update(data: Dictionary, now: int) -> void:
 			table.foul = {}
 		elif event.get("type") == "foul":
 			table.foul = event
+			table.foul_turn = int(table.state.get("turn_starts_at", 0))
 		elif event.get("type") == "timeout":
 			table.flip = {}
 			table.flip_at = now - FLIP_MS
+	# Another turn without its shot: it was lost in a cut, and the foul is old.
+	if table.foul_turn != int(table.state.get("turn_starts_at", 0)):
+		table.foul = {}
 
 
 func _finish(data: Dictionary, now: int) -> void:
@@ -247,9 +286,20 @@ func _finish(data: Dictionary, now: int) -> void:
 		# A bot always wants another one.
 		table.accepted = [table.is_bot, table.is_bot]
 		table.accepted[table.seat] = false
+		if data.has("wins"):
+			_count_wins(int(data["wins"]))
 	elif data.has("winner") or data["reason"] != "left":
 		# It ended while we were away, or because we left.
 		tell(Strings.missed_result(data, _last_seat if _last_id == data["match_id"] else -1), now)
+
+
+func _count_wins(wins: int) -> void:
+	for list: Array in [[PoolTable.TABLES, Strings.TABLES], [PoolTable.CUES, Strings.CUES]]:
+		for id: String in list[0]:
+			var needed: int = list[0][id]["wins"]
+			if pool_wins < needed and needed <= wins:
+				table.opened.append(list[1][id][0])
+	pool_wins = wins
 
 
 func _is_mine(data: Dictionary) -> bool:
@@ -257,6 +307,7 @@ func _is_mine(data: Dictionary) -> bool:
 
 
 func _leave_all() -> void:
+	is_choosing_gear = false
 	queue = {}
 	room = {}
 	_stand_up()

@@ -7,17 +7,20 @@ import { createLobby, type Client } from '../src/lobby.ts';
 import { createMetrics } from '../src/metrics.ts';
 import { createResults } from '../src/results.ts';
 import { SETTINGS } from '../src/settings.ts';
+import type { Seat } from '../src/game/mode.ts';
+import type { Question, Think } from '../src/thinker.ts';
+import { aimStraight } from './pool-player.ts';
 
 const rules = SETTINGS.lobby;
 
 /** A whole bar with a clock that only moves when told. */
-function bar(options: { failingSave?: boolean } = {}) {
+function bar(options: { failingSave?: boolean; think?: Think } = {}) {
   let now = 1_000_000;
   const db = openDatabase(':memory:');
   const results = createResults(db);
   if (options.failingSave) results.save = () => { throw new Error('disk full'); };
   const logs: any[] = [];
-  const lobby = createLobby({ results, now: () => now, count: createMetrics(db, () => now), log: (event, data) => { logs.push({ event, ...data }); }, modes: { coin: coinMode(), pool: poolMode() } });
+  const lobby = createLobby({ results, now: () => now, count: createMetrics(db, () => now), log: (event, data) => { logs.push({ event, ...data }); }, modes: { coin: coinMode(), pool: poolMode() }, ...(options.think ? { think: options.think } : {}) });
   const people: any[] = [];
   const enter = (id: string) => {
     if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) db.prepare('INSERT INTO users VALUES (?, ?, 1)').run(id, id);
@@ -247,12 +250,11 @@ test('lobby: pool against the bot goes on until somebody wins, and the bot waits
   pass(20_000);
   const { match_id: id, opponent } = a.last('MATCH_FOUND');
   assert.equal(opponent.is_bot, true);
-  const mode = poolMode();
   for (let i = 0; i < 5000 && !a.last('GAME_OVER'); i++) {
     const { state, match_time } = a.last('STATE_UPDATE');
     if (state.turn === 0) {
       if (match_time < state.turn_starts_at) pass(state.turn_starts_at - match_time);
-      lobby.act('ana', id, mode.bot(state, 0, (i % 97) / 97, state.turn_starts_at));
+      lobby.act('ana', id, aimStraight(state, 0, (i % 97) / 97));
     }
     pass(1000);
   }
@@ -562,4 +564,201 @@ test('lobby: whoever leaves already knows how it ended', () => {
   assert.equal(a.last('GAME_OVER').reason, 'left');
   a.out();
   assert.equal(enter('ana').last('GAME_OVER'), undefined);
+});
+
+/** Matches of pool already won, against a bot. */
+function winPool({ results }: Pick<ReturnType<typeof bar>, 'results'>, userId: string, wins: number) {
+  for (let i = 0; i < wins; i++) {
+    results.save({ id: `${userId}-${i}`, game: 'pool', reason: 'eight', winner: 1, startedAt: 1, endedAt: 2, players: [{ userId: null, rtt: null }, { userId, rtt: null }] });
+  }
+}
+const chosen = (p: Person) => { const { table, cues } = p.last('STATE_UPDATE').state; return { table, cue: cues[p.last('MATCH_FOUND').seat] }; };
+
+test('lobby: whoever creates the room chooses the table, and each one brings their own cue, also to the rematch', () => {
+  const place = bar();
+  const { lobby, enter } = place;
+  const a = enter('ana');
+  const b = enter('beto');
+  winPool(place, 'ana', 5);
+  winPool(place, 'beto', 1);
+  lobby.createRoom('ana', 'pool', { table: 'worn', tool: 'breaker' });
+  lobby.joinRoom('beto', a.last('ROOM_STATE').code, { table: 'back', tool: 'light' });
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual([chosen(a), chosen(b)], [{ table: 'worn', cue: 'breaker' }, { table: 'worn', cue: 'light' }]);
+    const id = a.last('MATCH_FOUND').match_id;
+    lobby.act(a.last('STATE_UPDATE').state.turn === 0 ? 'ana' : 'beto', id, { type: 'shot', angle: 0, power: 1, spin: { x: 0, y: 0 } });
+    // Leaving would close the table, so somebody runs out of time.
+    while (!a.last('GAME_OVER') || a.last('GAME_OVER').match_id !== id) place.pass(10_000);
+    for (const who of ['ana', 'beto']) lobby.rematch(who, id, true);
+  }
+});
+
+test('lobby: a quick match uses the easier table of the two, and against a bot the chosen one', () => {
+  const place = bar();
+  const { lobby, enter, pass } = place;
+  const [a, b, c] = [enter('ana'), enter('beto'), enter('caro')];
+  winPool(place, 'ana', 10);
+  winPool(place, 'beto', 2);
+  winPool(place, 'caro', 5);
+  lobby.joinQueue('ana', 'pool', { table: 'tournament', tool: 'master' });
+  lobby.joinQueue('beto', 'pool', { table: 'house', tool: 'light' });
+  assert.deepEqual([chosen(a), chosen(b)], [{ table: 'house', cue: 'master' }, { table: 'house', cue: 'light' }]);
+  lobby.joinQueue('caro', 'pool', { table: 'worn', tool: 'light' });
+  pass(20_000);
+  assert.deepEqual(c.last('STATE_UPDATE').state.cues, ['light', 'bar']);
+  assert.equal(chosen(c).table, 'worn');
+});
+
+test('lobby: what is still closed is refused, and nobody loses their place for asking', () => {
+  const place = bar();
+  const { lobby, enter } = place;
+  const a = enter('ana');
+  const b = enter('beto');
+  winPool(place, 'ana', 4);
+  lobby.createRoom('ana', 'pool');
+  const { code } = a.last('ROOM_STATE');
+  lobby.createRoom('ana', 'pool', { table: 'worn', tool: 'bar' });
+  lobby.joinQueue('ana', 'pool', { table: 'back', tool: 'master' });
+  assert.equal(a.got.filter((m) => m.t === 'ERROR' && m.code === 'INVALID_ACTION').length, 2);
+  lobby.joinRoom('beto', code, { table: 'back', tool: 'light' });
+  assert.equal(b.last('ERROR').code, 'INVALID_ACTION');
+  assert.equal(b.last('MATCH_FOUND'), undefined);
+  // Without choosing, the first ones.
+  lobby.joinRoom('beto', code);
+  assert.deepEqual(chosen(b), { table: 'back', cue: 'bar' });
+});
+
+test('lobby: coin has nothing to choose, so a choice for pool does not get in the way', () => {
+  const { lobby, enter } = bar();
+  const a = enter('ana');
+  const b = enter('beto');
+  lobby.createRoom('ana', 'coin');
+  lobby.joinRoom('beto', a.last('ROOM_STATE').code, { table: 'tournament', tool: 'master' });
+  assert.equal(b.last('MATCH_FOUND').game, 'coin');
+});
+
+test('lobby: wins are told when entering and when a match ends, only the own ones and of that game', () => {
+  const place = bar();
+  const { lobby, results, enter } = place;
+  const a = enter('ana');
+  const b = enter('beto');
+  winPool(place, 'ana', 2);
+  results.save({ id: 'void', game: 'pool', reason: 'no_show', winner: null, startedAt: 1, endedAt: 2, players: [{ userId: 'ana', rtt: null }, { userId: 'beto', rtt: null }] });
+  results.save({ id: 'coin', game: 'coin', reason: 'score', winner: 0, startedAt: 1, endedAt: 2, players: [{ userId: 'ana', rtt: null }, { userId: 'beto', rtt: null }] });
+  assert.deepEqual([lobby.winsOf('ana'), lobby.winsOf('beto')], [[{ game: 'pool', wins: 2 }], [{ game: 'pool', wins: 0 }]]);
+  lobby.createRoom('ana', 'pool');
+  lobby.joinRoom('beto', a.last('ROOM_STATE').code);
+  const id = a.last('MATCH_FOUND').match_id;
+  lobby.act(a.last('STATE_UPDATE').state.turn === 0 ? 'ana' : 'beto', id, { type: 'shot', angle: 0, power: 1, spin: { x: 0, y: 0 } });
+  lobby.leaveMatch('beto', id);
+  assert.deepEqual([a, b].map((p) => p.last('GAME_OVER').wins), [3, 0]);
+});
+
+test('lobby: if the wins cannot be read, the first table and cue still work', () => {
+  const { lobby, results, enter, pass } = bar();
+  const a = enter('ana');
+  results.wins = () => { throw new Error('disk error'); };
+  assert.deepEqual(lobby.winsOf('ana'), [{ game: 'pool', wins: 0 }]);
+  lobby.joinQueue('ana', 'pool', { table: 'back', tool: 'bar' });
+  pass(20_000);
+  lobby.leaveMatch('ana', a.last('MATCH_FOUND').match_id);
+  assert.equal('wins' in a.last('GAME_OVER'), false);
+});
+
+/** Ana against a bot in pool, whoever starts. */
+function againstBot(options: Parameters<typeof bar>[0] = {}) {
+  const b = bar(options);
+  const a = b.enter('ana');
+  b.lobby.joinQueue('ana', 'pool');
+  b.pass(20_000);
+  const level = () => b.logs.findLast((l) => l.event === 'match_start' && l.bot).level;
+  return { ...b, a, level, id: () => a.last('MATCH_FOUND').match_id as string };
+}
+/** Until somebody has shot: before that, leaving voids the match. */
+function untilStarted({ a, lobby, pass, id }: ReturnType<typeof againstBot>) {
+  for (let i = 0; i < 100 && a.last('STATE_UPDATE').state.breaking; i++) {
+    const { state } = a.last('STATE_UPDATE');
+    if (state.turn === 0) lobby.act('ana', id(), aimStraight(state, 0, 0.5));
+    pass(1000);
+  }
+  assert.equal(a.last('STATE_UPDATE').state.breaking, false);
+}
+
+test('lobby: the bot starts at the level of the Elo, and each match moves it one, without moving the Elo', () => {
+  const b = againstBot();
+  assert.equal(b.level(), 2);
+  untilStarted(b);
+  b.lobby.leaveMatch('ana', b.id());
+  assert.equal(b.results.botLevel('ana', 'pool', 5), 1);
+  assert.deepEqual({ ...b.results.rating('ana', 'pool') }, { elo: 1200, gamesPlayed: 0 });
+  b.lobby.joinQueue('ana', 'pool');
+  b.pass(20_000);
+  assert.equal(b.level(), 1);
+});
+
+test('lobby: a match against the bot that never started does not move its level', () => {
+  const b = againstBot();
+  b.lobby.close();
+  assert.equal(b.a.last('GAME_OVER').reason, 'restart');
+  assert.equal(b.results.botLevel('ana', 'pool', 5), 2);
+});
+
+test('results: the level of the bot goes by the Elo at first, then up and down one, between the first and the last, and only once per match', () => {
+  const { results, db, enter } = bar();
+  enter('ana');
+  enter('beto');
+  for (const [elo, level] of [[1099, 1], [1100, 2], [1249, 2], [1250, 3], [1399, 3], [1400, 4], [2000, 4]] as const) {
+    db.prepare("INSERT OR REPLACE INTO ratings (user_id, game, elo, games_played) VALUES ('ana', 'pool', ?, 9)").run(elo);
+    assert.equal(results.botLevel('ana', 'pool', 5), level, String(elo));
+  }
+  const play = (id: string, level: number, winner: Seat | null) => {
+    results.save({ id, game: 'pool', reason: 'eight', winner, startedAt: 1, endedAt: 2, players: [{ userId: null, rtt: null }, { userId: 'ana', rtt: null }], bot: { level, levels: 5 } });
+    return results.botLevel('ana', 'pool', 5);
+  };
+  assert.equal(play('a', 4, 1), 5);
+  assert.equal(play('a', 4, 0), 5);
+  assert.equal(play('b', 5, 1), 5);
+  assert.equal(play('c', 5, null), 5);
+  assert.equal(play('d', 5, 0), 4);
+  assert.equal(play('e', 1, 0), 1);
+  assert.deepEqual({ ...results.rating('ana', 'pool') }, { elo: 2000, gamesPlayed: 9 });
+  // A match between people changes the Elo and keeps the level.
+  results.save({ id: 'f', game: 'pool', reason: 'eight', winner: 0, startedAt: 1, endedAt: 2, players: [{ userId: 'ana', rtt: null }, { userId: 'beto', rtt: null }] });
+  assert.equal(results.rating('ana', 'pool').gamesPlayed, 10);
+  assert.equal(results.botLevel('ana', 'pool', 5), 1);
+});
+
+test('lobby: an answer that comes late, or never, does not break the match, and the bot asks again', () => {
+  const asked: { question: Question; answer: (actions: unknown[] | null) => void }[] = [];
+  const b = againstBot({ think: (question, answer) => { asked.push({ question, answer }); } });
+  const { a, lobby, pass, id } = b;
+  // It can be Ana's turn first.
+  if (a.last('STATE_UPDATE').state.turn === 0) {
+    lobby.act('ana', id(), { type: 'shot', angle: Math.PI, power: 0.1, spin: { x: 0, y: 0 } });
+    pass(10_000);
+  }
+  // The match begins at the end of a tick, so the bot is asked in the next one.
+  pass(1000);
+  assert.equal(asked.length, 1);
+  const { view, seat, level } = asked[0]!.question;
+  assert.deepEqual([seat, level], [1, 2]);
+  pass(10_000);
+  assert.equal(asked.length, 1, 'it asks once and waits');
+  asked[0]!.answer(null);
+  pass(2000);
+  assert.equal(asked.length, 2, 'it asks again');
+  // The turn runs out while it thinks: what it wanted to do no longer counts.
+  const seen = a.last('STATE_UPDATE').state;
+  while (a.last('STATE_UPDATE').state.turn === 1) pass(1000);
+  asked[1]!.answer([aimStraight(view as never, 1, 0.5)]);
+  pass(2000);
+  assert.deepEqual(a.last('STATE_UPDATE').state.balls, seen.balls);
+  // Nor in its next turn, while it thinks about that one.
+  while (a.last('STATE_UPDATE').state.turn === 0) pass(1000);
+  pass(1000);
+  assert.equal(asked.length, 3);
+  asked[1]!.answer([aimStraight(view as never, 1, 0.5)]);
+  pass(5000);
+  assert.deepEqual(a.last('STATE_UPDATE').state.balls, seen.balls);
+  assert.equal(b.logs.some((l) => l.event === 'internal_error'), false);
 });

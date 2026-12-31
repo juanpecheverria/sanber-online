@@ -1,12 +1,18 @@
 import { SETTINGS } from '../settings.ts';
-import { other, type GameEvent, type GameMode, type Seat } from './mode.ts';
-import { pockets, rackSpots, simulateShot, type Balls, type Point, type Shot, type ShotOutcome } from './pool-physics.ts';
+import { other, type GameEvent, type GameMode, type Gear, type Seat } from './mode.ts';
+import { thinkPool } from './pool-bot.ts';
+import { pockets, rackSpots, simulateShot, type Balls, type Point, type PoolTable, type Shot, type ShotOutcome } from './pool-physics.ts';
 import { nextRandom } from './random.ts';
 
 export type Group = 'solids' | 'stripes';
 export type Foul = 'scratch' | 'no_hit' | 'wrong_ball' | 'timeout';
 export type PoolAction = ({ type: 'shot' } & Shot) | ({ type: 'place_cue' } & Point);
+export type TableId = keyof typeof SETTINGS.pool.tables;
+export type CueId = keyof typeof SETTINGS.pool.cues;
 export interface PoolState {
+  table: TableId;
+  /** By seat. */
+  cues: [CueId, CueId];
   balls: Balls;
   turn: Seat;
   /** Null while the table is open. */
@@ -22,6 +28,8 @@ export interface PoolState {
   over: { winner: Seat; reason: string } | null;
 }
 export interface PoolView {
+  table: TableId;
+  cues: [CueId, CueId];
   turn: Seat;
   balls: Balls;
   groups: [Group, Group] | null;
@@ -61,7 +69,7 @@ export function targets({ balls, groups }: Pick<PoolState, 'balls' | 'groups'>, 
 }
 
 /** Applies the rules to what happened. `pocketed` is in the order they fell. */
-export function judge(state: PoolState, { firstHit, pocketed }: { firstHit: number | null; pocketed: number[] }): Verdict {
+export function judge(state: Pick<PoolState, 'balls' | 'groups' | 'turn' | 'breaking'>, { firstHit, pocketed }: { firstHit: number | null; pocketed: number[] }): Verdict {
   const { turn, breaking } = state;
   const allowed = targets(state, turn);
   const foul: Foul | null = pocketed.includes(0) ? 'scratch'
@@ -83,6 +91,25 @@ export function judge(state: PoolState, { firstHit, pocketed }: { firstHit: numb
   return { foul, groups, again, respotEight: eightFell, over: null };
 }
 
+const TABLES = SETTINGS.pool.tables;
+const CUES = SETTINGS.pool.cues;
+const FIRST_TABLE: TableId = 'back';
+const FIRST_CUE: CueId = 'bar';
+const MAX_TIP = Math.max(...Object.values(CUES).map((cue) => cue.maxTip));
+
+/** The measures of a table, and the strength of who shoots. */
+export function measures(id: TableId, cue: CueId = FIRST_CUE): PoolTable {
+  const { physics } = SETTINGS.pool;
+  const { pockets: size, rollFriction } = TABLES[id];
+  const { side } = physics;
+  return {
+    ...physics, rollFriction, maxSpeed: CUES[cue].maxSpeed,
+    corner: { mouth: physics.corner.mouth * size, radius: physics.corner.radius * size },
+    side: { ...side, mouth: side.mouth * size, radius: Math.min(side.radius * size, side.depth + physics.radius - side.clear) },
+  };
+}
+
+/** The same on every table. */
 const table = SETTINGS.pool.physics;
 const headSpot: Point = { x: table.length / 4, y: table.width / 2 };
 const footSpot: Point = rackSpots()[0]!;
@@ -90,19 +117,19 @@ const footSpot: Point = rackSpots()[0]!;
 const SLACK = 1e-6;
 
 /** On the cloth, not over a pocket nor over another ball. The cue ball itself does not count. */
-export function isFree(balls: Balls, { x, y }: Point, moving = 0): boolean {
-  const { length, width, radius } = table;
+export function isFree(on: PoolTable, balls: Balls, { x, y }: Point, moving = 0): boolean {
+  const { length, width, radius } = on;
   return x >= radius - SLACK && x <= length - radius + SLACK && y >= radius - SLACK && y <= width - radius + SLACK
-    && pockets().every((p) => Math.hypot(p.x - x, p.y - y) > p.radius)
+    && pockets(on).every((p) => Math.hypot(p.x - x, p.y - y) > p.radius)
     && balls.every((b, id) => !b || id === moving || Math.hypot(b.x - x, b.y - y) >= 2 * radius - SLACK);
 }
 
 /** The free place closest to the spot, first towards its cushion and then away from it. */
-export function freeSpot(balls: Balls, spot: Point, towards: 1 | -1, moving: number): Point {
+export function freeSpot(on: PoolTable, balls: Balls, spot: Point, towards: 1 | -1, moving: number): Point {
   for (const way of [towards, -towards]) {
-    for (let mm = 0; mm < table.length * 1000; mm++) {
+    for (let mm = 0; mm < on.length * 1000; mm++) {
       const place = { x: spot.x + (way * mm) / 1000, y: spot.y };
-      if (isFree(balls, place, moving)) return place;
+      if (isFree(on, balls, place, moving)) return place;
     }
   }
   throw new Error('There is always a free place: 15 balls do not fill the middle of the table');
@@ -142,17 +169,18 @@ export function poolMode(rules = SETTINGS.pool): GameMode<PoolState, PoolAction,
 
   function shoot(state: PoolState, shot: Shot, now: number): { state: PoolState; events: GameEvent[] } {
     const seat = state.turn;
-    const outcome = simulateShot(state.balls, shot);
+    const on = measures(state.table, state.cues[seat]);
+    const outcome = simulateShot(state.balls, shot, { table: on });
     const pocketed = outcome.events.flatMap((e) => (e.type === 'pocket' ? [e.ball] : []));
     const verdict = judge(state, { firstHit: outcome.firstHit, pocketed });
     const events: GameEvent[] = [shotEvent(seat, outcome)];
     const balls = [...outcome.balls];
     if (verdict.respotEight) {
-      balls[EIGHT] = freeSpot(balls, footSpot, 1, EIGHT);
+      balls[EIGHT] = freeSpot(on, balls, footSpot, 1, EIGHT);
       events.push({ type: 'respot', ball: EIGHT });
     }
     // There is always a cue ball, so whoever has it in hand can also just shoot.
-    balls[0] ??= freeSpot(balls, headSpot, -1, 0);
+    balls[0] ??= freeSpot(on, balls, headSpot, -1, 0);
     if (verdict.foul) events.push({ type: 'foul', seat, reason: verdict.foul });
     const startsAt = now + outcome.durationMs;
     const next: PoolState = {
@@ -166,7 +194,17 @@ export function poolMode(rules = SETTINGS.pool): GameMode<PoolState, PoolAction,
   return {
     graceMs: rules.graceMs,
     pauseWhenHidden: false,
-    init: ({ seed, starter }) => ({
+    gear: {
+      first: { table: FIRST_TABLE, tool: FIRST_CUE } satisfies Gear,
+      isOpen: ({ table: id, tool }, wins) =>
+        Object.hasOwn(TABLES, id) && Object.hasOwn(CUES, tool) && wins >= TABLES[id as TableId].wins && wins >= CUES[tool as CueId].wins,
+      easier(a, b) {
+        const order = Object.keys(TABLES);
+        return order.indexOf(a) < order.indexOf(b) ? a : b;
+      },
+    },
+    init: ({ seed, starter, setup }) => ({
+      table: (setup?.table ?? FIRST_TABLE) as TableId, cues: (setup?.tools ?? [FIRST_CUE, FIRST_CUE]) as [CueId, CueId],
       balls: rack(seed), turn: starter, groups: null, breaking: true, ballInHand: false, timeouts: [0, 0],
       turnStartsAt: 0, turnEndsAt: rules.turnMs, over: null,
     }),
@@ -176,7 +214,7 @@ export function poolMode(rules = SETTINGS.pool): GameMode<PoolState, PoolAction,
         if (!finite(angle) || !finite(power) || power <= 0 || power > 1) return null;
         if (!hasKeys(spin, 2) || !finite(spin['x']) || !finite(spin['y'])) return null;
         const { x, y } = spin;
-        return Math.hypot(x, y) <= rules.maxTipOffset + SLACK ? { type: 'shot', angle, power, spin: { x, y } } : null;
+        return Math.hypot(x, y) <= MAX_TIP + SLACK ? { type: 'shot', angle, power, spin: { x, y } } : null;
       }
       if (hasKeys(raw, 3) && raw['type'] === 'place_cue') {
         const { x, y } = raw;
@@ -189,9 +227,12 @@ export function poolMode(rules = SETTINGS.pool): GameMode<PoolState, PoolAction,
       if (player !== state.turn) return { error: 'NOT_YOUR_TURN' };
       // The balls are still rolling.
       if (now < state.turnStartsAt) return { error: 'INVALID_ACTION' };
-      if (action.type === 'shot') return shoot(state, action, now);
+      if (action.type === 'shot') {
+        const { x, y } = action.spin;
+        return Math.hypot(x, y) <= CUES[state.cues[player]].maxTip + SLACK ? shoot(state, action, now) : { error: 'INVALID_ACTION' };
+      }
       const place = { x: action.x, y: action.y };
-      if (!state.ballInHand || !isFree(state.balls, place)) return { error: 'INVALID_ACTION' };
+      if (!state.ballInHand || !isFree(measures(state.table), state.balls, place)) return { error: 'INVALID_ACTION' };
       return { state: { ...state, balls: state.balls.with(0, place) }, events: [{ type: 'place_cue', seat: player }] };
     },
     tick(state, now) {
@@ -203,20 +244,14 @@ export function poolMode(rules = SETTINGS.pool): GameMode<PoolState, PoolAction,
       if (count >= rules.maxTimeouts) next.over = { winner: other(seat), reason: 'timeouts' };
       return { state: next, events: [{ type: 'foul', seat, reason: 'timeout' }] };
     },
-    viewFor: ({ turn, balls, groups, breaking, ballInHand, timeouts, turnStartsAt, turnEndsAt }) => ({
-      turn, balls, groups, breaking, ball_in_hand: ballInHand, timeouts, turn_starts_at: turnStartsAt, turn_ends_at: turnEndsAt,
+    viewFor: ({ table: id, cues, turn, balls, groups, breaking, ballInHand, timeouts, turnStartsAt, turnEndsAt }) => ({
+      table: id, cues, turn, balls, groups, breaking, ball_in_hand: ballInHand, timeouts, turn_starts_at: turnStartsAt, turn_ends_at: turnEndsAt,
     }),
-    /** Placeholder until the real one: aims straight at any ball it can touch. */
-    bot(view, seat, random, now) {
-      const cue = view.balls[0];
-      const options = targets(view, seat);
-      if (view.turn !== seat || now < view.turn_starts_at || !cue || !options.length) return null;
-      const pick = random * options.length;
-      const ball = view.balls[options[Math.floor(pick)]!]!;
-      return {
-        type: 'shot', angle: Math.atan2(ball.y - cue.y, ball.x - cue.x),
-        power: view.breaking ? 1 : 0.3 + 0.5 * (pick % 1), spin: { x: 0, y: 0 },
-      };
+    bot: {
+      levels: rules.bot.levels.length,
+      delayMs: rules.bot.delayMs,
+      canAct: (view, seat, now) => view.turn === seat && now >= view.turn_starts_at,
+      think: thinkPool,
     },
     hasStarted: (state) => !state.breaking,
     result: (state) => state.over,

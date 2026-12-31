@@ -117,7 +117,7 @@ test('a failure in the server closes that connection with a reason, and the rest
   const { port } = server.address() as AddressInfo;
   const events: string[] = [];
   const log = (event: string) => { events.push(event); };
-  const results = { rating: () => ({ elo: 1200, gamesPlayed: 0 }), save: () => null };
+  const results = { rating: () => ({ elo: 1200, gamesPlayed: 0 }), save: () => null, wins: () => 0, botLevel: () => 1 };
   const sockets = attachWebSocket(server, {
     config: loadConfig({}), isAllowedOrigin: () => true, log, count: () => {}, lobby: createLobby({ results, log }),
     sessions: {

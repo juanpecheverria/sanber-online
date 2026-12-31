@@ -29,6 +29,7 @@ const SHOTS := [
 	["connecting", []],
 	["hub", ["welcome", "lobby_state"]],
 	["hub_notice", ["welcome", "lobby_state", ["error", {"code": "ROOM_NOT_FOUND", "message": "Esa sala no existe o ya se cerró", "fatal": false}]]],
+	["gear", ["welcome", "gear"]],
 	["room", ["welcome", "room_state"]],
 	["queue", ["welcome", "queue_status", 6000]],
 	["match_waiting", MATCH + [["player_status", {"status": "hidden"}], 2000]],
@@ -42,11 +43,13 @@ const SHOTS := [
 	["match_left", PLAYING + [["game_over", {"reason": "left"}], ["rematch_status", {"open": false}], 2000]],
 	["pool_my_break", POOL_BREAK],
 	["pool_choosing_spin", POOL_BREAK + ["spin"]],
+	["pool_other_gear", POOL_BREAK + ["pool_worn"]],
+	["pool_tournament", POOL_BREAK + ["pool_tournament"]],
 	["pool_rolling", POOL_BREAK + ["pool_shot", "roll"]],
 	["pool_rival_turn", POOL_AFTER],
 	["pool_ball_in_hand", POOL_AFTER + ["pool_foul"]],
 	["pool_banner", POOL_AFTER + ["pool_foul", "roll"]],
-	["pool_won", POOL_AFTER + [["game_over", {"reason": "eight"}], ["rematch_status", {"accepted": [false, true]}]]],
+	["pool_won", POOL_AFTER + [["game_over", {"reason": "eight", "wins": 6}], ["rematch_status", {"accepted": [false, true]}]]],
 	["old_version", ["error"]],
 ]
 
@@ -104,6 +107,9 @@ func _draw_state(steps: Array, with_intro: bool) -> Image:
 				await process_frame
 			game._screens["pool"]._is_choosing = true
 			game._screens["pool"]._spin = Vector2(0.3, -0.25)
+		elif step is String and step == "gear":
+			game.bar.is_choosing_gear = true
+			game.bar.gear = {"table": "house", "tool": "breaker"}
 		elif step is String and step == "roll":
 			for i in 60:
 				_now += 16
@@ -125,7 +131,13 @@ func _draw_state(steps: Array, with_intro: bool) -> Image:
 
 
 func _pool(step: String) -> Dictionary:
-	return JSON.parse_string(FileAccess.get_file_as_string("res://test/pool_shot.json"))[step]
+	var steps: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://test/pool_shot.json"))
+	if steps.has(step):
+		return steps[step]
+	# The same break on another table.
+	var other: Dictionary = steps["pool_before"]
+	other["state"].merge({"table": step.trim_prefix("pool_"), "cues": ["breaker", "bar"]}, true)
+	return other
 
 
 func _example(name: String, changes: Dictionary) -> Dictionary:

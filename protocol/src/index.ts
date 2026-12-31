@@ -25,16 +25,18 @@ const optional = <T>(check: Check<T>): Optional<T> => Object.assign((x: unknown)
 const game = oneOf('coin', 'pool', 'pingpong');
 const seat = oneOf(0, 1);
 const id = text(64);
+/** The chosen table and what to play with, in games where winning opens more. Without it, the first ones. */
+const gear = optional(object({ table: text(16), tool: text(16) }));
 const user = object({ id, name: text(16) });
 
 export const CLIENT = {
   // A damaged token or name must not lock anybody out: the server decides what to do with them.
   HELLO: { client: text(32), token: optional(upTo(128)), name: optional(upTo(64)) },
   SET_NAME: { name: upTo(64) },
-  JOIN_QUEUE: { game },
+  JOIN_QUEUE: { game, gear },
   LEAVE_QUEUE: {},
-  CREATE_ROOM: { game },
-  JOIN_ROOM: { code: upTo(16) },
+  CREATE_ROOM: { game, gear },
+  JOIN_ROOM: { code: upTo(16), gear },
   LEAVE_ROOM: {},
   PLAYER_ACTION: { match_id: id, action: record },
   LEAVE_MATCH: { match_id: id },
@@ -46,7 +48,7 @@ export const CLIENT = {
 } satisfies Record<string, Shape>;
 
 export const SERVER = {
-  WELCOME: { user, token: optional(text(64)), server_time: finite, env: text(32), version: text(32), place: oneOf('hub', 'queue', 'room', 'match') },
+  WELCOME: { user, token: optional(text(64)), server_time: finite, env: text(32), version: text(32), place: oneOf('hub', 'queue', 'room', 'match'), wins: list(object({ game, wins: counter }), 10) },
   NAME_SET: { name: text(16) },
   LOBBY_STATE: { tables: list(object({ game, playing: counter, queued: counter }), 10) },
   QUEUE_STATUS: { game, state: oneOf('waiting', 'idle'), bot_at: optional(finite) },
@@ -54,7 +56,7 @@ export const SERVER = {
   MATCH_FOUND: { match_id: id, game, seat, opponent: object({ name: text(16), elo: integer, is_bot: bool }) },
   STATE_UPDATE: { match_id: id, phase: oneOf('WAITING', 'ACTIVE', 'PAUSED', 'FINISHED', 'ABORTED'), match_time: finite, server_time: finite, state: record, events: list(record, 100) },
   PLAYER_STATUS: { match_id: id, seat, status: oneOf('online', 'hidden', 'offline'), grace_until: optional(finite) },
-  GAME_OVER: { match_id: id, winner: optional(seat), reason: text(32), elo: optional(object({ before: integer, after: integer })) },
+  GAME_OVER: { match_id: id, winner: optional(seat), reason: text(32), elo: optional(object({ before: integer, after: integer })), wins: optional(counter) },
   REMATCH_STATUS: { match_id: id, accepted: list(bool, 2), open: bool },
   HEARTBEAT: { client_time: finite, server_time: finite },
   ERROR: {

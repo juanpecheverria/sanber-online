@@ -1,4 +1,4 @@
-import { other, type ActionError, type GameEvent, type GameMode, type Seat } from './game/mode.ts';
+import { other, type ActionError, type GameEvent, type GameMode, type Seat, type Setup } from './game/mode.ts';
 import { SETTINGS } from './settings.ts';
 
 export type Phase = 'WAITING' | 'ACTIVE' | 'PAUSED' | 'FINISHED' | 'ABORTED';
@@ -12,6 +12,7 @@ export interface MatchOptions<State, Action, View> {
   mode: GameMode<State, Action, View>;
   seed: number;
   starter: Seat;
+  setup?: Setup;
   /** Voided if both players are not here by then. */
   waitUntil: number;
   maxPauses?: number;
@@ -39,7 +40,7 @@ export class Match<State, Action, View> {
   constructor(options: MatchOptions<State, Action, View>) {
     this.#options = options;
     this.starter = options.starter;
-    this.#state = options.mode.init({ seed: options.seed, starter: options.starter });
+    this.#state = options.mode.init({ seed: options.seed, starter: options.starter, ...(options.setup ? { setup: options.setup } : {}) });
   }
 
   get over(): boolean { return this.phase === 'FINISHED' || this.phase === 'ABORTED'; }

@@ -6,13 +6,45 @@ export interface Limit { max: number; perMs: number }
 export const SETTINGS = {
   match: { maxPauses: 2 },
   elo: { initial: 1200, provisionalGames: 5, provisionalK: 64, k: 32 },
-  coin: { graceMs: 30_000, turnMs: 15_000, winScore: 3, maxTimeouts: 3 },
+  /** Below each Elo, the level of the first bot. Then it goes up or down one with each match. */
+  bot: { startAt: [1100, 1250, 1400] },
+  coin: { graceMs: 30_000, turnMs: 15_000, winScore: 3, maxTimeouts: 3, botDelayMs: { min: 800, max: 2000 } },
   pool: {
     graceMs: 30_000,
     turnMs: 30_000,
     maxTimeouts: 3,
-    /** How far from the centre the tip can hit, in radii. */
-    maxTipOffset: 0.5,
+    /**
+     * From the easiest to the hardest. `pockets` is their size against the ones below, and `wins` is what opens it.
+     * The pockets make it hard; the cloth only makes it different.
+     */
+    tables: {
+      back: { pockets: 1.12, rollFriction: 0.013, wins: 0 },
+      house: { pockets: 1, rollFriction: 0.013, wins: 2 },
+      worn: { pockets: 0.9, rollFriction: 0.02, wins: 5 },
+      tournament: { pockets: 0.82, rollFriction: 0.008, wins: 10 },
+    },
+    /** None is better at everything. `maxTip` is how far from the centre it can hit, in radii. */
+    cues: {
+      bar: { maxSpeed: 5, maxTip: 0.3, wins: 0 },
+      light: { maxSpeed: 4, maxTip: 0.4, wins: 1 },
+      breaker: { maxSpeed: 6.5, maxTip: 0.2, wins: 3 },
+      master: { maxSpeed: 5, maxTip: 0.5, wins: 6 },
+    },
+    bot: {
+      delayMs: { min: 1500, max: 4000 },
+      /**
+       * From 1 to 5. `aimError` is in radians and `powerError` a share: both are the usual size of a mistake.
+       * `options` is how many balls it considers, `escapes` how many ways out it tries when none goes in, and
+       * `rehearsals` how many times it imagines each finalist going wrong.
+       */
+      levels: [
+        { aimError: 0.03, powerError: 0.2, options: 2, escapes: 0, rehearsals: 0, looksAhead: false, usesSpin: false },
+        { aimError: 0.016, powerError: 0.15, options: 3, escapes: 8, rehearsals: 0, looksAhead: false, usesSpin: false },
+        { aimError: 0.009, powerError: 0.1, options: 4, escapes: 16, rehearsals: 2, looksAhead: false, usesSpin: false },
+        { aimError: 0.005, powerError: 0.07, options: 4, escapes: 24, rehearsals: 3, looksAhead: true, usesSpin: false },
+        { aimError: 0.0025, powerError: 0.04, options: 5, escapes: 32, rehearsals: 4, looksAhead: true, usesSpin: true },
+      ],
+    },
     /** Metres and seconds. A 7 foot table, the usual one in a bar. */
     physics: {
       length: 1.98,
@@ -23,7 +55,8 @@ export const SETTINGS = {
       touchGap: 0.0003,
       /** `mouth`: from the corner, or from the middle, to where the cushion starts. */
       corner: { mouth: 0.085, radius: 0.055 },
-      side: { mouth: 0.065, radius: 0.05, depth: 0.025 },
+      /** `clear`: however big, it stays this far from a ball that runs along the cushion. */
+      side: { mouth: 0.065, radius: 0.05, depth: 0.025, clear: 0.001 },
       /** Of the cue ball at full power. */
       maxSpeed: 5,
       slideFriction: 0.2,
@@ -45,7 +78,8 @@ export const SETTINGS = {
   lobby: {
     tickMs: 100,
     botAfterMs: 20_000,
-    botDelayMs: { min: 800, max: 2000 },
+    /** Far more than any bot needs. After this it is asked again. */
+    botThinkMs: 5000,
     /** How long a match from the queue waits for both players to be looking. */
     readyMs: 30_000,
     /** How long a room lives while its host is away. */

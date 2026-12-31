@@ -76,15 +76,18 @@ $GODOT_HEAD_INCLUDE
     document.getElementById('problem').classList.add('on');
   };
   // Who the player is. On this same PC each tab is another guest, to test with two; elsewhere the browser remembers.
-  window.barToken = (() => {
+  const stored = (key) => {
     const local = ['localhost', '127.0.0.1'].includes(location.hostname);
     const storage = () => (local ? sessionStorage : localStorage);
     // Some browsers block the storage: the game still works, but forgets the guest on reload.
     return {
-      read: () => { try { return storage().getItem('bar_token') ?? ''; } catch { return ''; } },
-      save: (token) => { try { storage().setItem('bar_token', token); } catch {} },
+      read: () => { try { return storage().getItem(key) ?? ''; } catch { return ''; } },
+      save: (value) => { try { storage().setItem(key, value); } catch {} },
     };
-  })();
+  };
+  window.barToken = stored('bar_token');
+  // The last table and cue chosen for pool.
+  window.barGear = stored('bar_gear');
   // What the game asks of the page: the invitation link, sharing and typing.
   window.barPage = (() => {
     const get = (id) => document.getElementById(id);

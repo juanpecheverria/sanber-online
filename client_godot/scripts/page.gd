@@ -24,6 +24,19 @@ func take_error() -> String:
 	return str(_js().takeError()) if _on() else ""
 
 
+## The last table and cue this browser chose, whatever they are.
+func gear() -> Dictionary:
+	var text := str(JavaScriptBridge.get_interface("barGear").read()) if _on() else ""
+	var json := JSON.new()
+	# Unlike parse_string, it says nothing when the text is empty or broken.
+	return json.data if json.parse(text) == OK and json.data is Dictionary else {}
+
+
+func save_gear(chosen: Dictionary) -> void:
+	if _on():
+		JavaScriptBridge.get_interface("barGear").save(JSON.stringify(chosen))
+
+
 func ask(title: String, value: String, max_length: int, done: Callable) -> void:
 	if not _on():
 		return

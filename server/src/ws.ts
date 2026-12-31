@@ -117,7 +117,7 @@ export function attachWebSocket(server: Server, { config, sessions, lobby, log, 
         user = session.user;
         record('hello', { version: msg.d.client, new_user: session.token !== undefined });
         if (newVisit) count('session_start', { userId: user.id });
-        send('WELCOME', { ...session, server_time: Date.now(), env: config.env, version: config.version, place: lobby.placeOf(user.id) });
+        send('WELCOME', { ...session, server_time: Date.now(), env: config.env, version: config.version, place: lobby.placeOf(user.id), wins: lobby.winsOf(user.id) });
         return lobby.connect(user, client);
       }
       if (!user) return reject('UNAUTHORIZED', msg.t);
@@ -144,10 +144,10 @@ export function attachWebSocket(server: Server, { config, sessions, lobby, log, 
           }
           return;
         }
-        case 'JOIN_QUEUE': return lobby.joinQueue(user.id, msg.d.game);
+        case 'JOIN_QUEUE': return lobby.joinQueue(user.id, msg.d.game, msg.d.gear);
         case 'LEAVE_QUEUE': return lobby.leaveQueue(user.id);
-        case 'CREATE_ROOM': return lobby.createRoom(user.id, msg.d.game);
-        case 'JOIN_ROOM': return lobby.joinRoom(user.id, msg.d.code);
+        case 'CREATE_ROOM': return lobby.createRoom(user.id, msg.d.game, msg.d.gear);
+        case 'JOIN_ROOM': return lobby.joinRoom(user.id, msg.d.code, msg.d.gear);
         case 'LEAVE_ROOM': return lobby.leaveRoom(user.id);
         case 'PLAYER_ACTION': return lobby.act(user.id, msg.d.match_id, msg.d.action);
         case 'LEAVE_MATCH': return lobby.leaveMatch(user.id, msg.d.match_id);

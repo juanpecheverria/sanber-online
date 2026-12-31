@@ -2,7 +2,7 @@
 import { run } from './lib.mjs';
 
 const node = process.execPath;
-const MIN_SERVER_TESTS = 213;
+const MIN_SERVER_TESTS = 239;
 const steps = {
   'repo limpio': ['tools/check-repo.mjs'],
   tipos: ['node_modules/typescript/bin/tsc', '-p', '.'],

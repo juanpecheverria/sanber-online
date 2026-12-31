@@ -15,21 +15,36 @@ export interface MatchResult {
   endedAt: number;
   /** By seat. Bots have no user. */
   players: [PlayerResult, PlayerResult];
+  /** Only against a bot that has levels: which one it played at, and how many there are. */
+  bot?: { level: number; levels: number };
 }
 export interface EloChange { before: number; after: number }
 
 export function createResults(db: DatabaseSync) {
   const findRating = db.prepare('SELECT elo, games_played AS gamesPlayed FROM ratings WHERE user_id = ? AND game = ?');
+  const countWins = db.prepare(`SELECT count(*) AS wins FROM match_players p JOIN matches m ON m.id = p.match_id
+    WHERE p.user_id = ? AND m.game = ? AND m.winner_seat = p.seat`);
   const addMatch = db.prepare(`INSERT INTO matches (id, game, reason, winner_seat, is_bot, started_at, ended_at)
     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`);
   const addPlayer = db.prepare('INSERT INTO match_players (match_id, seat, user_id, elo_before, elo_after, rtt_avg) VALUES (?, ?, ?, ?, ?, ?)');
   const setRating = db.prepare(`INSERT INTO ratings (user_id, game, elo, games_played) VALUES (?, ?, ?, 1)
     ON CONFLICT (user_id, game) DO UPDATE SET elo = excluded.elo, games_played = games_played + 1`);
+  const findBotLevel = db.prepare('SELECT bot_level AS level FROM ratings WHERE user_id = ? AND game = ?');
+  const setBotLevel = db.prepare(`INSERT INTO ratings (user_id, game, elo, games_played, bot_level) VALUES (?, ?, ?, 0, ?)
+    ON CONFLICT (user_id, game) DO UPDATE SET bot_level = excluded.bot_level`);
   const rating = (userId: string, game: string): Rating =>
     (findRating.get(userId, game) as Rating | undefined) ?? { elo: SETTINGS.elo.initial, gamesPlayed: 0 };
 
   return {
     rating,
+    /** Against bots too. */
+    wins: (userId: string, game: string): number => (countWins.get(userId, game) as { wins: number }).wins,
+    /** Of the next bot this player gets. */
+    botLevel(userId: string, game: string, levels: number): number {
+      const saved = (findBotLevel.get(userId, game) as { level: number | null } | undefined)?.level;
+      const { elo } = rating(userId, game);
+      return Math.min(levels, saved ?? 1 + SETTINGS.bot.startAt.filter((from) => elo >= from).length);
+    },
     /** Saves the match once, however many times it is called. Returns the Elo by seat, or null if it did not move. */
     save(match: MatchResult): [EloChange, EloChange] | null {
       const [a, b] = match.players;
@@ -45,6 +60,12 @@ export function createResults(db: DatabaseSync) {
           elo = [change(0), change(1)];
           setRating.run(a.userId, match.game, elo[0].after);
           setRating.run(b.userId, match.game, elo[1].after);
+        }
+        const human = a.userId ?? b.userId;
+        if (match.bot && match.winner !== null && isBot && human !== null) {
+          const { level, levels } = match.bot;
+          const won = match.players[match.winner].userId !== null;
+          setBotLevel.run(human, match.game, SETTINGS.elo.initial, Math.max(1, Math.min(levels, level + (won ? 1 : -1))));
         }
         for (const seat of [0, 1] as const) {
           const { userId, rtt } = match.players[seat];

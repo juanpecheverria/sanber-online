@@ -16,7 +16,7 @@ func before_each() -> void:
 	asked = []
 	fixture = JSON.parse_string(FileAccess.get_file_as_string("res://test/pool_shot.json"))
 	bar = Bar.new()
-	bar.apply("WELCOME", {"user": {"id": "u", "name": "Ana"}, "server_time": START, "place": "hub"}, now)
+	bar.apply("WELCOME", {"user": {"id": "u", "name": "Ana"}, "server_time": START, "place": "hub", "wins": []}, now)
 	_sit()
 	screen = PoolScreen.new()
 	add_child_autofree(screen)
@@ -428,7 +428,7 @@ func test_the_cue_ball_in_hand_goes_only_where_it_fits() -> void:
 	_mouse(taken)
 	_mouse(taken, false)
 	assert_eq(_actions("place_cue").size(), 1, "not over another ball")
-	assert_false(PoolTable.is_free(screen._balls, Vector2(0.03, 0.03)), "nor over a pocket")
+	assert_false(PoolTable.is_free(screen._balls, Vector2(0.03, 0.03), "house"), "nor over a pocket")
 	assert_eq(PoolTable.inside(Vector2(-5, 5)), Vector2(PoolTable.RADIUS, PoolTable.WIDTH - PoolTable.RADIUS))
 
 
@@ -460,3 +460,78 @@ func test_every_foul_has_a_text() -> void:
 	for reason: String in ["scratch", "no_hit", "wrong_ball", "timeout"]:
 		assert_has(Strings.MY_FOUL, reason)
 		assert_has(Strings.RIVAL_FOUL, reason)
+
+
+func test_the_spin_stops_at_the_limit_of_the_own_cue() -> void:
+	_update("pool_before", {"cues": ["breaker", "master"]})
+	_mouse(Vector2(300, 180), true, MOUSE_BUTTON_RIGHT)
+	_mouse(Vector2(300, 80))
+	_mouse(Vector2(300, 80), false, MOUSE_BUTTON_RIGHT)
+	assert_almost_eq(screen._spin, Vector2(0, 0.2), Vector2(0.001, 0.001))
+
+
+func test_each_player_sees_the_table_and_both_cues() -> void:
+	_update("pool_before", {"table": "worn"})
+	assert_eq(screen._where.text, "Paño gastado")
+	assert_eq([screen._cues[0].text, screen._cues[1].text], ["Palo: De autor", "Palo: Liviano"])
+
+
+func test_on_a_harder_table_the_cue_ball_fits_closer_to_the_pocket() -> void:
+	var balls := [Vector2(1, 0.5)]
+	assert_true(PoolTable.is_free(balls, Vector2(0.041, 0.041), "tournament"))
+	assert_false(PoolTable.is_free(balls, Vector2(0.041, 0.041), "back"))
+
+
+func test_a_win_tells_what_it_opened_once_the_balls_stop() -> void:
+	bar.pool_wins = 2
+	_update("pool_before")
+	_update("pool_shot")
+	var over := {"match_id": "m1", "winner": 0, "reason": "eight", "wins": 3}
+	bar.apply("GAME_OVER", over, now)
+	_wait(1)
+	assert_false(screen._opened.visible)
+	_wait(_duration())
+	assert_true(screen._opened.visible)
+	assert_eq(screen._opened.text, "¡Abriste: Rompedor!")
+	# After a cut the server repeats it.
+	_sit()
+	bar.apply("GAME_OVER", over, now)
+	assert_eq(bar.table.opened, ["Rompedor"] as Array[String])
+	bar.table.id = "m2"
+	bar.table.opened = []
+	bar.apply("GAME_OVER", {"match_id": "m2", "winner": 1, "reason": "eight", "wins": 3}, now)
+	_wait(1)
+	assert_false(screen._opened.visible, "losing opens nothing")
+
+
+func test_every_table_and_cue_has_its_texts_and_colours() -> void:
+	assert_eq(Strings.TABLES.keys(), PoolTable.TABLES.keys())
+	assert_eq(Strings.CUES.keys(), PoolTable.CUES.keys())
+	assert_eq(PoolScreen.CLOTHS.keys(), PoolTable.TABLES.keys())
+	assert_eq(PoolScreen.STICKS.keys(), PoolTable.CUES.keys())
+
+
+func test_an_old_foul_is_not_shown_after_missing_the_next_shot() -> void:
+	_update("pool_before", {"turn_starts_at": 1000})
+	var data := {"match_id": "m1", "phase": "ACTIVE", "server_time": now, "match_time": 1000, "state": bar.table.state, "events": [{"type": "foul", "seat": 0, "reason": "scratch"}]}
+	bar.apply("STATE_UPDATE", data, now)
+	assert_eq(bar.table.foul["reason"], "scratch")
+	# Back in the same turn, it still counts.
+	_sit()
+	data["events"] = []
+	bar.apply("STATE_UPDATE", data, now)
+	assert_eq(bar.table.foul["reason"], "scratch")
+	# The rival shot during a cut: what happened never arrives, only the new turn.
+	_sit()
+	data["state"] = data["state"].merged({"turn_starts_at": 9000}, true)
+	bar.apply("STATE_UPDATE", data, now)
+	assert_eq(bar.table.foul, {})
+
+
+func test_a_win_during_a_cut_still_tells_what_it_opened() -> void:
+	_update("pool_before")
+	bar.apply("WELCOME", {"user": {"id": "u", "name": "Ana"}, "server_time": now, "place": "match", "wins": [{"game": "pool", "wins": 1}]}, now)
+	_sit()
+	bar.apply("GAME_OVER", {"match_id": "m1", "winner": 0, "reason": "eight", "wins": 1}, now)
+	assert_eq(bar.table.opened, ["Liviano"] as Array[String])
+	assert_eq(bar.pool_wins, 1)

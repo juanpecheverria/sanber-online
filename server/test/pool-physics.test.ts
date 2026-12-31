@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pockets, rackSpots, simulateShot, type Balls, type Body, type Shot, type ShotOutcome } from '../src/game/pool-physics.ts';
+import { pockets, rackSpots, simulateShot, type Balls, type Body, type PoolTable, type Shot, type ShotOutcome } from '../src/game/pool-physics.ts';
+import { measures, type TableId } from '../src/game/pool.ts';
 import { nextRandom } from '../src/game/random.ts';
 import { SETTINGS } from '../src/settings.ts';
 
@@ -27,26 +28,31 @@ const randomShot = (pick: ReturnType<typeof random>, minPower = 0.05) =>
   shot(pick(0, 2 * Math.PI), pick(minPower, 1), pick(-0.35, 0.35), pick(-0.35, 0.35));
 
 /** Balls anywhere, some of them touching a cushion or almost touching each other. */
-function scatter(pick: ReturnType<typeof random>): Balls {
+function scatter(pick: ReturnType<typeof random>, on: PoolTable = table): Balls {
   const balls: Balls = [];
   while (balls.length < 16) {
     const spot = { x: pick(R, L - R), y: pick(R, W - R) };
     if (pick(0, 1) < 0.2) spot.y = R;
-    const free = balls.every((b) => away(b!, spot) >= 2 * R) && pockets().every((p) => away(p, spot) > p.radius);
+    const free = balls.every((b) => away(b!, spot) >= 2 * R) && pockets(on).every((p) => away(p, spot) > p.radius);
     if (free) balls.push(spot);
   }
   return balls;
 }
 
-/** 150 breaks, 150 shots on the table each one leaves, and 300 on scattered balls. */
-function* manyShots(): Generator<{ balls: Balls; shot: Shot; name: string }> {
-  for (let seed = 0; seed < 150; seed++) {
+/** On every table with the strongest cue, breaks, shots on what each one leaves, and twice as many on scattered balls. */
+function* manyShots(): Generator<{ balls: Balls; shot: Shot; name: string; table: PoolTable }> {
+  const ids = Object.keys(SETTINGS.pool.tables) as TableId[];
+  yield* shotsOn(table, 'base', 90);
+  for (const id of ids) yield* shotsOn(measures(id, 'breaker'), id, 30);
+}
+function* shotsOn(table: PoolTable, where: string, seeds: number): ReturnType<typeof manyShots> {
+  for (let seed = 0; seed < seeds; seed++) {
     const pick = random(seed);
     const opening = shot(pick(-0.08, 0.08), pick(0.5, 1), pick(-0.35, 0.35), pick(-0.35, 0.35));
-    yield { balls: rack(), shot: opening, name: `break ${seed}` };
-    const { balls } = simulateShot(rack(), opening, { record: false });
-    if (balls[0]) yield { balls, shot: randomShot(pick), name: `second shot ${seed}` };
-    for (const i of [1, 2]) yield { balls: scatter(pick), shot: randomShot(pick), name: `scattered ${seed}.${i}` };
+    yield { balls: rack(), shot: opening, name: `${where}: break ${seed}`, table };
+    const { balls } = simulateShot(rack(), opening, { table, record: false });
+    if (balls[0]) yield { balls, shot: randomShot(pick), table, name: `${where}: second shot ${seed}` };
+    for (const i of [1, 2]) yield { balls: scatter(pick, table), shot: randomShot(pick), table, name: `${where}: scattered ${seed}.${i}` };
   }
 }
 
@@ -54,9 +60,10 @@ const energy = (bodies: readonly Readonly<Body>[]) => bodies.reduce((sum, b) =>
   sum + (b.on ? b.vx ** 2 + b.vy ** 2 + 0.4 * R * R * (b.wx ** 2 + b.wy ** 2 + b.wz ** 2) : 0), 0);
 
 test('physics: at every moment balls stay on the table, never overlap and never gain energy', () => {
-  for (const { balls, shot: played, name } of manyShots()) {
+  for (const { balls, shot: played, name, table } of manyShots()) {
     let before = Infinity;
     simulateShot(balls, played, {
+      table,
       record: false,
       watch(bodies) {
         const now = energy(bodies);
@@ -80,8 +87,8 @@ test('physics: at every moment balls stay on the table, never overlap and never 
 test('physics: every shot ends by itself, no ball is lost, and it fits in the budget', () => {
   let longest = 0;
   let biggest = 0;
-  for (const { balls, shot: played, name } of manyShots()) {
-    const outcome = simulateShot(balls, played);
+  for (const { balls, shot: played, name, table } of manyShots()) {
+    const outcome = simulateShot(balls, played, { table });
     longest = Math.max(longest, outcome.durationMs);
     biggest = Math.max(biggest, JSON.stringify({ events: outcome.events, keyframes: outcome.keyframes }).length);
     const gone = pocketed(outcome);
@@ -107,8 +114,8 @@ test('physics: same shot, same result, and the starting table is not touched', (
 });
 
 test('physics: keyframes go forward in time, end where the balls end, and only for the ones that moved', () => {
-  for (const { balls, shot: played, name } of manyShots()) {
-    const { keyframes, balls: end, durationMs } = simulateShot(balls, played);
+  for (const { balls, shot: played, name, table } of manyShots()) {
+    const { keyframes, balls: end, durationMs } = simulateShot(balls, played, { table });
     for (const [id, path] of keyframes.entries()) {
       const last = path.at(-1);
       if (!last) { assert.deepEqual(end[id], balls[id], `${name}: ball ${id} moved without keyframes`); continue; }
@@ -178,6 +185,25 @@ test('physics: a ball that runs along a cushion passes by the side pocket and fa
   // It falls at the edge of the hole, not when it reaches the cushion line.
   const [, x] = outcome.keyframes[0]!.at(-1)!;
   assert.ok(x > L - table.corner.radius && x < L - 0.03, `fell at ${x}`);
+});
+
+test('physics: on every table, a ball close to a cushion passes by the side pockets, and a straight one goes in', () => {
+  for (const id of Object.keys(SETTINGS.pool.tables) as TableId[]) {
+    const on = measures(id);
+    for (const gap of [0, 0.001, 0.002, 0.003]) {
+      for (const power of [0.3, 0.6, 1]) {
+        for (const y of [R + gap, W - R - gap]) {
+          const { events } = simulateShot([{ x: 0.4, y }], shot(0, power), { table: on });
+          const fell = events.find((e) => e.type === 'pocket')?.pocket;
+          assert.ok(fell !== 1 && fell !== 4, `${id}: ${gap * 1000} mm from the cushion at ${power}`);
+        }
+      }
+    }
+    for (const [angle, pocket] of [[-Math.PI / 2, 1], [Math.PI / 2, 4]] as const) {
+      const { events } = simulateShot([{ x: L / 2, y: MIDDLE }], shot(angle, 0.4), { table: on });
+      assert.deepEqual(events.filter((e) => e.type === 'pocket').map((e) => e.pocket), [pocket], id);
+    }
+  }
 });
 
 test('physics: the ends of the cushions send back a ball that does not fit', () => {

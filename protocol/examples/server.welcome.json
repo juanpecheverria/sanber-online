@@ -1,1 +1,1 @@
-{"v":1,"t":"WELCOME","seq":1,"d":{"user":{"id":"0d9c2d58-7f0b-4c39-8f43-2f1c6a1b9e77","name":"Tano 42"},"token":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","server_time":1767000000000,"env":"development","version":"0.1.0","place":"hub"}}
+{"v":1,"t":"WELCOME","seq":1,"d":{"user":{"id":"0d9c2d58-7f0b-4c39-8f43-2f1c6a1b9e77","name":"Tano 42"},"token":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","server_time":1767000000000,"env":"development","version":"0.1.0","place":"hub","wins":[{"game":"pool","wins":4}]}}

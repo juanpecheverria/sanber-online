@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { simulateShot, type Balls } from '../server/src/game/pool-physics.ts';
-import { hook, on, person, press } from './play.ts';
+import { measures, type CueId, type TableId } from '../server/src/game/pool.ts';
+import { enter, hook, on, person, press } from './play.ts';
 
 /** From PoolScreen: pixels per metre, and what it takes to pull for full power. */
 const SCALE = 272;
 const PULL = 126;
 type Spot = [number, number];
-interface Pool { balls: (Spot | null)[]; rolling: boolean; can_play: boolean; angle: number; power: number; field: [number, number, number, number]; bar: [number, number, number, number]; spin: Spot; choosing: boolean; spin_button: Spot; big_ball: [number, number, number] }
+interface Pool { table: TableId; cues: [CueId, CueId]; balls: (Spot | null)[]; rolling: boolean; can_play: boolean; angle: number; power: number; field: [number, number, number, number]; bar: [number, number, number, number]; spin: Spot; choosing: boolean; spin_button: Spot; big_ball: [number, number, number] }
 const pool = async (page: Page): Promise<Pool> => (await hook(page)).pool ?? {};
 
 /** A finger. WebKit cannot drag one from here, so the page gets the same event a phone would send. */
@@ -37,7 +38,7 @@ const drag = async (page: Page, finger: boolean, points: Spot[]) => {
 const toBalls = (balls: Pool['balls']): Balls => balls.map((b) => (b ? { x: b[0], y: b[1] } : null));
 
 /** Where to point: at the 8 going in if some place does it, because that ends the match. */
-function choose({ balls, field: [left, top, width, height] }: Pool, view: { width: number; height: number }): { at: Spot; back: Spot } {
+function choose({ table: id, balls, field: [left, top, width, height] }: Pool, view: { width: number; height: number }): { at: Spot; back: Spot } {
   const scale = width / 1.98;
   const zoom = scale / SCALE;
   const cue = balls[0]!;
@@ -52,9 +53,11 @@ function choose({ balls, field: [left, top, width, height] }: Pool, view: { widt
       if (seen && Math.hypot(at[0] - cx, at[1] - cy) > 20 * zoom) options.push({ at, back, angle });
     }
   }
-  const table = toBalls(balls);
-  return options.find(({ angle }) => simulateShot(table, { angle, power: 1, spin: { x: 0, y: 0 } }, { record: false }).events.some((e) => e.type === 'pocket' && e.ball === 8))
-    ?? options.find(({ angle }) => simulateShot(table, { angle, power: 1, spin: { x: 0, y: 0 } }, { record: false }).firstHit !== null)!;
+  const start = toBalls(balls);
+  // Both players use the first cue.
+  const tryOut = (angle: number) => simulateShot(start, { angle, power: 1, spin: { x: 0, y: 0 } }, { table: measures(id), record: false });
+  return options.find(({ angle }) => tryOut(angle).events.some((e) => e.type === 'pocket' && e.ball === 8))
+    ?? options.find(({ angle }) => tryOut(angle).firstHit !== null)!;
 }
 
 /** With a finger, by pulling the cue itself or the bar on the left. */
@@ -84,7 +87,7 @@ async function chooseSpin(page: Page, finger: boolean): Promise<void> {
   if (finger) {
     await drag(page, true, [button]);
     await expect.poll(async () => (await pool(page)).choosing).toBe(true);
-    await drag(page, true, [[x, y], [x + size * 0.2, y + size * 0.3]]);
+    await drag(page, true, [[x, y], [x + size * 0.15, y + size * 0.2]]);
     await drag(page, true, [button]);
   } else {
     const from: Spot = [left + 60, top + 60];
@@ -92,18 +95,43 @@ async function chooseSpin(page: Page, finger: boolean): Promise<void> {
     await page.waitForTimeout(60);
     await page.mouse.down({ button: 'right' });
     await page.waitForTimeout(60);
-    await page.mouse.move(from[0] + size * 0.2, from[1] + size * 0.3);
+    await page.mouse.move(from[0] + size * 0.15, from[1] + size * 0.2);
     await page.waitForTimeout(100);
     await page.screenshot({ path: `artifacts/pool-spin-${test.info().project.name}.png` });
     await page.mouse.up({ button: 'right' });
   }
-  await expect.poll(async () => { const { spin, choosing } = await pool(page); return !choosing && Math.hypot(spin[0] - 0.2, spin[1] + 0.3) < 0.03; }, { message: 'efecto elegido' }).toBe(true);
+  await expect.poll(async () => { const { spin, choosing } = await pool(page); return !choosing && Math.hypot(spin[0] - 0.15, spin[1] + 0.2) < 0.03; }, { message: 'efecto elegido' }).toBe(true);
 }
 const lastShot = (page: Page) => page.evaluate(() => (window as any).__sent.map((raw: string) => JSON.parse(raw)).filter((m: any) => m.d.action?.type === 'shot').at(-1).d.action);
 
 const near = (a: Pool['balls'], b: Pool['balls']) => a.length === 16 && a.every((ball, id) => {
   const twin = b[id]!;
   return ball && twin ? Math.hypot(ball[0] - twin[0], ball[1] - twin[1]) < 1e-3 : ball === twin;
+});
+
+test('pool: nadie llega a la cola, aparece un bot y juega su turno', async ({ browser }, info) => {
+  test.setTimeout(150_000);
+  const { viewport, userAgent, hasTouch } = info.project.use;
+  const ana = await person(browser, { viewport, userAgent, hasTouch, deviceScaleFactor: 1 });
+  await on(ana, 'screen', 45_000).toBe('hub');
+  await press(ana, 'quick_pool');
+  await on(ana, 'phase', 45_000).toBe('ACTIVE');
+  const still = async () => {
+    await expect.poll(async () => (await pool(ana)).rolling, { timeout: 40_000 }).toBe(false);
+    return pool(ana);
+  };
+  // Ana may keep the turn if something goes in.
+  for (let shots = 0; (await still()).can_play; shots++) {
+    expect(shots).toBeLessThan(10);
+    await shoot(ana, info.project.name === 'iphone');
+    await expect.poll(async () => (await pool(ana)).rolling).toBe(true);
+  }
+  expect((await hook(ana)).over.reason, 'la partida sigue').toBeFalsy();
+  const before = (await pool(ana)).balls;
+  await expect.poll(async () => (await pool(ana)).rolling, { message: 'el bot tira', timeout: 15_000 }).toBe(true);
+  await ana.screenshot({ path: `artifacts/pool-bot-${info.project.name}.png` });
+  expect(near((await still()).balls, before), 'las bolas se movieron').toBe(false);
+  await ana.context().close();
 });
 
 test('pool: apuntar, cancelar, tirar, cortarse en medio de un tiro, terminar y revancha', async ({ browser }, info) => {
@@ -114,6 +142,10 @@ test('pool: apuntar, cancelar, tirar, cortarse en medio de un tiro, terminar y r
   const finger = info.project.name === 'iphone';
   const ana = await person(browser, use);
   await on(ana, 'screen', 45_000).toBe('hub');
+  await press(ana, 'gear');
+  await on(ana, 'screen').toBe('gear');
+  expect(Object.keys((await hook(ana)).buttons).sort(), 'sin victorias solo está lo primero').toEqual(['gear_done', 'table_back', 'tool_bar']);
+  await press(ana, 'gear_done');
   await press(ana, 'friend_pool');
   await on(ana, 'screen').toBe('room');
   const beto = await person(browser, use, `http://127.0.0.1:8181/?sala=${(await hook(ana)).code}`);
@@ -175,11 +207,31 @@ test('pool: apuntar, cancelar, tirar, cortarse en medio de un tiro, terminar y r
     expect(++shots).toBeLessThan(15);
   }
   const { over } = await hook(ana);
+  const seats = await Promise.all(players.map(async (p) => (await hook(p)).seat));
   expect(over.reason).toMatch(/^eight/);
   expect((await hook(beto)).over.winner).toBe(over.winner);
   await press(ana, 'rematch');
   await press(beto, 'rematch');
   await Promise.all(players.map((p) => expect.poll(async () => { const s = await hook(p); return s.phase === 'ACTIVE' && s.match !== match && s.pool.balls.filter(Boolean).length === 16; }, { timeout: 15_000 }).toBe(true)));
+
+  // The first win opened a cue: it is chosen, and the browser remembers it.
+  const winner = players.find((_, i) => seats[i] === over.winner)!;
+  await press(winner, 'leave');
+  await press(winner, 'leave');
+  await on(winner, 'screen').toBe('hub');
+  await press(winner, 'gear');
+  await press(winner, 'tool_light');
+  await winner.waitForTimeout(200);
+  await winner.screenshot({ path: `artifacts/gear-${info.project.name}.png` });
+  await press(winner, 'gear_done');
+  await on(winner, 'screen').toBe('hub');
+  await winner.reload();
+  await enter(winner);
+  await on(winner, 'screen').toBe('hub');
+  await press(winner, 'friend_pool');
+  await on(winner, 'screen').toBe('room');
+  const asked = await winner.evaluate(() => (window as any).__sent.map((raw: string) => JSON.parse(raw)).find((m: any) => m.t === 'CREATE_ROOM').d);
+  expect(asked).toEqual({ game: 'pool', gear: { table: 'back', tool: 'light' } });
   await ana.context().close();
   await beto.context().close();
 });

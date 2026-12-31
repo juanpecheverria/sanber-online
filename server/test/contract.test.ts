@@ -22,12 +22,17 @@ test('el cliente y el servidor tienen la misma versión', () => {
   assert.equal(read('client_godot/project.godot').match(/^config\/version="(.+)"$/m)?.[1], JSON.parse(read('package.json')).version);
 });
 
-test('la mesa de Pool y el límite del efecto miden lo mismo en el cliente y en el servidor', () => {
+test('las mesas y los palos de Pool miden lo mismo en el cliente y en el servidor', () => {
   const source = readFileSync(new URL('../../client_godot/scripts/pool_table.gd', import.meta.url), 'utf8');
   const drawn = Object.fromEntries([...source.matchAll(/^const ([A-Z_]+) := ([\d.]+)$/gm)].map(([, name, value]) => [name, Number(value)]));
   const { length, width, radius, corner, side } = SETTINGS.pool.physics;
   const { SLACK, PATCH_POINTS, SLIVER, ...sizes } = drawn;
-  assert.deepEqual(sizes, { LENGTH: length, WIDTH: width, RADIUS: radius, CORNER_RADIUS: corner.radius, SIDE_RADIUS: side.radius, SIDE_DEPTH: side.depth, MAX_TIP: SETTINGS.pool.maxTipOffset });
+  assert.deepEqual(sizes, { LENGTH: length, WIDTH: width, RADIUS: radius, CORNER_RADIUS: corner.radius, SIDE_RADIUS: side.radius, SIDE_DEPTH: side.depth, SIDE_CLEAR: side.clear });
+  const listed = (name: string) => JSON.parse(source.match(new RegExp(`^const ${name} := ({.*?^})`, 'ms'))![1]!.replace(/,(\s*})/g, '$1'));
+  const entries = (value: object) => Object.entries(value);
+  // In order too: it is how they are shown, and how the easier one is chosen.
+  assert.deepEqual(entries(listed('TABLES')), entries(SETTINGS.pool.tables).map(([id, { pockets, wins }]) => [id, { pockets, wins }]));
+  assert.deepEqual(entries(listed('CUES')), entries(SETTINGS.pool.cues).map(([id, { maxTip, wins }]) => [id, { tip: maxTip, wins }]));
 });
 
 const hello = (over: object) => JSON.stringify({ v: 1, t: 'HELLO', seq: 1, d: { client: '0.1.0' }, ...over });

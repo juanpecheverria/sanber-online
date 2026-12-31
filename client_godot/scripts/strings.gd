@@ -8,6 +8,21 @@ const COUNTS := "%d jugando · %d esperando"
 const WITH_FRIEND := "Con un amigo"
 const QUICK := "Partida rápida"
 const HAVE_CODE := "Tengo un código"
+const GEAR := "Mesa y palo"
+const GEAR_TITLE := "Pool: elegí mesa y palo"
+const DONE := "Listo"
+const OPENS_WITH := "Se abre con"
+## The name, and what makes each one different.
+const TABLES := {
+	"back": ["La del fondo", "Bocas grandes", "Paño normal"], "house": ["San Bernardo", "Bocas normales", "Paño normal"],
+	"worn": ["Paño gastado", "Bocas chicas", "Paño lento"], "tournament": ["Torneo", "Bocas muy chicas", "Paño rápido"],
+}
+const CUES := {
+	"bar": ["Del bar", "Fuerza normal", "Algo de efecto"], "light": ["Liviano", "Poca fuerza", "Bastante efecto"],
+	"breaker": ["Rompedor", "Mucha fuerza", "Poco efecto"], "master": ["De autor", "Mucho efecto", "Línea de tiro corta"],
+}
+const CUE := "Palo: %s"
+const OPENED := "¡Abriste: %s!"
 const CHANGE_NAME := "Cambiar nombre"
 const ASK_NAME := "¿Cómo te llamás? De 3 a 16 letras o números"
 const ASK_CODE := "Código de la sala"
@@ -98,6 +113,10 @@ const WHY_VOID := {
 	"left": "Tu rival se fue antes de empezar", "disconnect": "Se cortó antes de empezar",
 	"too_many_disconnects": "Se cortó antes de empezar",
 }
+
+
+static func wins(count: int) -> String:
+	return "1 victoria" if count == 1 else "%d victorias" % count
 
 
 static func side(id: String) -> String:

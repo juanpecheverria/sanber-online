@@ -18,7 +18,8 @@ func _init() -> void:
 	_button("name", Strings.CHANGE_NAME, Rect2(490, 8, 138, 38), func() -> void: asked.emit("ask_name", {}), false)
 	for i in GAMES.size():
 		_card(GAMES[i], Vector2(12 + i * (CARD.x + 14), 62))
-	_button("code", Strings.HAVE_CODE, Rect2(220, 270, 200, 40), func() -> void: asked.emit("ask_code", {}), false)
+	_button("gear", Strings.GEAR, Rect2(222, 270, CARD.x, 40), func() -> void: asked.emit("open_gear", {}), false)
+	_button("code", Strings.HAVE_CODE, Rect2(432, 270, CARD.x, 40), func() -> void: asked.emit("ask_code", {}), false)
 
 
 func _card(game: String, at: Vector2) -> void:

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { coinMode, type CoinState, type Side } from '../src/game/coin.ts';
 import type { Seat } from '../src/game/mode.ts';
 
-const rules = { graceMs: 30_000, turnMs: 15_000, winScore: 3, maxTimeouts: 3 };
+const rules = { graceMs: 30_000, turnMs: 15_000, winScore: 3, maxTimeouts: 3, botDelayMs: { min: 800, max: 2000 } };
 const mode = coinMode(rules);
 
 function pick(state: CoinState, player: Seat, side: Side, now = 0) {

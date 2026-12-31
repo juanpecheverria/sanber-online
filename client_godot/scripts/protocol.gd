@@ -4,7 +4,7 @@ class_name Protocol
 const VERSION := 1
 
 const SERVER_FIELDS := {
-	"WELCOME": {"user": TYPE_DICTIONARY, "server_time": TYPE_FLOAT, "env": TYPE_STRING, "version": TYPE_STRING, "place": TYPE_STRING},
+	"WELCOME": {"user": TYPE_DICTIONARY, "server_time": TYPE_FLOAT, "env": TYPE_STRING, "version": TYPE_STRING, "place": TYPE_STRING, "wins": TYPE_ARRAY},
 	"NAME_SET": {"name": TYPE_STRING},
 	"LOBBY_STATE": {"tables": TYPE_ARRAY},
 	"QUEUE_STATUS": {"game": TYPE_STRING, "state": TYPE_STRING},
@@ -22,7 +22,7 @@ const OPTIONAL_FIELDS := {
 	"WELCOME": {"token": TYPE_STRING},
 	"QUEUE_STATUS": {"bot_at": TYPE_FLOAT},
 	"PLAYER_STATUS": {"grace_until": TYPE_FLOAT},
-	"GAME_OVER": {"winner": TYPE_FLOAT, "elo": TYPE_DICTIONARY},
+	"GAME_OVER": {"winner": TYPE_FLOAT, "elo": TYPE_DICTIONARY, "wins": TYPE_FLOAT},
 }
 
 

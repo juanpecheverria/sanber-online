@@ -21,6 +21,8 @@ export interface LogData {
   rtt?: number;
   game?: string;
   bot?: boolean;
+  /** Of the bot. */
+  level?: number;
   /** When it happened in the browser, by the server's clock. */
   client_at?: string;
   version?: string;
